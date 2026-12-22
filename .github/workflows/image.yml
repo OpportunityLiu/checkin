@@ -1,0 +1,67 @@
+name: Checkin image
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: checkin-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checkin:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select destination
+        id: destination
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+        run: |
+          tag=$(./scripts/image-tag.sh "$GITHUB_REF")
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build production image
+        run: |
+          docker build --tag checkin:ci \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
+
+      - name: Run offline tests with a temporary database and Caddy
+        run: |
+          container=$(docker create caddy:2-alpine)
+          trap 'docker rm -v "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/bin/caddy" "$RUNNER_TEMP/caddy"
+          CHECKIN_TEST_CADDY="$RUNNER_TEMP/caddy" ./scripts/test-container.sh checkin:ci
+
+      - name: Publish the tested image
+        if: steps.destination.outputs.image != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.destination.outputs.image }}
+        run: |
+          # Rerunning an old workflow must not roll a newer branch or tag back.
+          current=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits" \
+            -f sha="$GITHUB_REF" -f per_page=1 --jq '.[0].sha')
+          if [[ "$current" != "$(git rev-parse HEAD)" ]]; then
+            echo "::notice::This ref moved during the build. Skipping publication."
+            exit 0
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker tag checkin:ci "$IMAGE"
+          docker push "$IMAGE"
+          echo "Published \`$IMAGE\` from \`$current\`" >> "$GITHUB_STEP_SUMMARY"

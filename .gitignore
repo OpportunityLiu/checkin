@@ -1,0 +1,25 @@
+node_modules/
+.next/
+.env*
+!.env.example
+data/
+coverage/
+public/monaco/
+*.tsbuildinfo
+next-env.d.ts
+*.log
+.pnpm-store/
+*.env
+*.key
+
+# Local state, custom templates and private integration fixtures
+checkin.db*
+*.sqlite*
+*.pem
+*.p12
+.account
+profiles/
+artifacts/
+local/
+/examples/*
+!/examples/basic.js

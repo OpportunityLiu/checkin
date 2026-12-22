@@ -1,0 +1,42 @@
+{
+  "name": "checkin",
+  "private": true,
+  "version": "0.1.11",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "assets": "node scripts/monaco.mjs",
+    "dev": "node scripts/monaco.mjs && concurrently -k -n web,worker \"node --import tsx scripts/server.ts --dev\" \"tsx worker/main.ts\"",
+    "build": "node scripts/monaco.mjs && next build --webpack",
+    "start": "node --import tsx scripts/server.ts",
+    "worker": "tsx worker/main.ts",
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "@novnc/novnc": "^1.7.0",
+    "cloakbrowser": "0.6.5",
+    "lucide-react": "^0.577.0",
+    "monaco-editor": "0.52.2",
+    "next": "16.5.1",
+    "puppeteer-core": "26.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tough-cookie": "^6.1.1",
+    "tsx": "^4.21.0",
+    "ws": "^8.23.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
+    "concurrently": "^9.2.1",
+    "typescript": "~5.9.3"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

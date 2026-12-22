@@ -1,0 +1,151 @@
+.editor {
+  min-width: 0;
+  --subtle: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  font-variant-numeric: tabular-nums;
+}
+.head,
+.row,
+.points,
+.editor button,
+.chart figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head strong {
+  font-weight: 550;
+}
+.head small,
+.editor p,
+.chart {
+  color: var(--muted);
+  font-size: 12px;
+}
+.editor button {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  justify-content: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 520;
+  min-height: 30px;
+}
+.head button {
+  color: var(--accent);
+  margin-left: auto;
+  padding-inline: 0;
+}
+.head button:hover:enabled {
+  text-decoration: underline;
+}
+.row {
+  justify-content: space-between;
+  margin: 6px 0 10px;
+}
+.row > button {
+  width: 32px;
+  flex: none;
+}
+.row > button:hover:enabled {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+}
+.points {
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 108px;
+  overflow-y: auto;
+  padding: 3px;
+  margin: -3px;
+}
+.points button {
+  background: var(--bg);
+  border: 1px solid transparent;
+  padding: 3px 12px;
+}
+.points button[aria-pressed='true'],
+.points button:hover {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.points button[data-invalid='true'],
+.editor p[role='alert'] {
+  color: var(--danger);
+}
+.parameters {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(128px, 1.35fr) repeat(4, minmax(0, 1fr));
+}
+.editor .parameters label {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 450;
+}
+.parameters input {
+  display: block;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.editor p {
+  margin: 8px 0 0;
+}
+.chart {
+  margin: 10px 0 0;
+  padding: 10px 13px 6px;
+  background: var(--subtle);
+  border-radius: 10px;
+}
+.chart figcaption {
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.chart figcaption span,
+.axis b {
+  color: var(--accent);
+  font-weight: 525;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  height: 62px;
+  color: var(--accent);
+  overflow: visible;
+  background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 50%;
+}
+.marker {
+  stroke: currentColor;
+  stroke-dasharray: 3 3;
+  stroke-width: 1.2;
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  position: relative;
+  min-height: 23px;
+}
+.axis b {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+@media (max-width: 560px) {
+  .parameters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .parameters label:first-child {
+    grid-column: 1 / -1;
+  }
+  .head,
+  .head button {
+    gap: 4px;
+  }
+  .axis {
+    font-size: 11px;
+  }
+}

@@ -1,0 +1,14 @@
+checkin.example.com {
+	import tls
+	encode zstd gzip
+	route {
+		# If-Match versions Checkin records. WebDAV would validate it against /webdav/.
+		forward_auth http://127.0.0.1:8080 {
+			uri /webdav/
+			header_up -If-Match
+		}
+		reverse_proxy 127.0.0.1:8924 {
+			header_up -Authorization
+		}
+	}
+}

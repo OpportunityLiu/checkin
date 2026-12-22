@@ -1,0 +1,116 @@
+.dialog {
+  margin: auto;
+  padding: 0;
+  width: min(1320px, calc(100vw - 32px));
+  height: min(960px, calc(100dvh - 32px));
+  max-height: none;
+  max-width: none;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 22px 85px #0b132c26;
+}
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dialog::backdrop {
+  background: #0f142d66;
+  backdrop-filter: blur(2px);
+}
+.header,
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  flex-wrap: wrap;
+}
+.header svg {
+  color: var(--accent);
+}
+.header h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.header strong {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  max-width: 55%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.header span {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.header .paste {
+  padding: 5px 11px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.viewer {
+  flex: 1;
+  min-height: 120px;
+  position: relative;
+  background: var(--bg);
+  border-block: 1px solid var(--line);
+}
+.screen,
+.notice {
+  position: absolute;
+  inset: 0;
+}
+.viewer[aria-busy='true'] {
+  cursor: progress;
+}
+.viewer[aria-busy='true'] .screen {
+  pointer-events: none;
+}
+.notice {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  padding: 10px;
+  text-align: center;
+  background: var(--bg);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.footer {
+  justify-content: flex-end;
+}
+.footer p {
+  flex: 1 1 330px;
+}
+.dialog button:disabled {
+  opacity: 0.45;
+}
+.dialog [role='alert'] {
+  margin: 12px 16px 0;
+}
+@media (max-width: 700px), (max-height: 520px) {
+  .dialog {
+    height: 100dvh;
+    width: 100%;
+    border-radius: 0;
+    border: none;
+  }
+  .header,
+  .footer {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .header h2 {
+    font-size: 15px;
+  }
+  .footer p {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+}
