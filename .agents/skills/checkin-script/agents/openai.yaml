@@ -1,0 +1,4 @@
+interface:
+  display_name: "Checkin 模板脚本"
+  short_description: "为 Checkin 编写、离线验证和调试 JavaScript 签到模板"
+  default_prompt: "使用 $checkin-script 按给定页面和成功标记编写 Checkin 模板，先用模拟数据检查重复提交。"

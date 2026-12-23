@@ -1,0 +1,49 @@
+---
+name: checkin-setup
+description: 安装、升级和配置 OpportunityLiu/checkin 浏览器签到服务。用于 Docker Compose 部署、反向代理与入口认证、Worker 排错、备份恢复、创建或修改模板与任务、设置变量、手动登录和多时间点调度。编写或调试模板的 JavaScript 逻辑时使用 checkin-script。
+---
+
+# Checkin 安装与配置
+
+先区分新安装、维护已有实例、只改任务三种情况。只做用户需要的部分。确认目标实例、访问来源和变更范围。已有实例先查它由谁管理、镜像版本、项目名和 /data 挂载，沿用原管理方式。不要在同一主机盲目再启动一个默认项目。
+
+## 新装
+
+1. 确认 Linux amd64、Docker 和 Compose 可用。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
+2. 默认镜像为 `ghcr.io/opportunityliu/checkin:latest`，单实例，命名卷持久化到 `/data`。检查项目名 `checkin` 和本机端口 8924 是否冲突。要更改端口，在 `deploy/.env` 设 `CHECKIN_PORT`。按需参考 `deploy/.env.example`，保留已有配置。
+3. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
+
+```sh
+cd deploy
+docker compose -f compose.example.yml config --quiet
+docker compose -f compose.example.yml up -d
+docker compose -f compose.example.yml ps
+```
+
+检查控制台显示执行器在线。默认本机环境也可在启动后运行下列只读检查。切换端口时同步修改地址。已配置外部来源时走正常认证入口，避免把认证信息写进命令或日志。
+
+```sh
+curl -fsS 'http://127.0.0.1:8924/api/state?summary=1' |
+  python3 -c 'import json,sys; s=json.load(sys.stdin); print("workerOnline",s["workerOnline"],"tasks",len(s["tasks"])); sys.exit(s["workerOnline"] is not True)'
+```
+
+## 入口和故障定位
+
+- 远程入口用 HTTPS 和统一认证保护整个站点。将 `CHECKIN_ORIGIN` 设为实际外部来源，例如 `https://checkin.example.com`，含非默认端口，不含路径。宿主机代理可连 `127.0.0.1:8924`，独立容器可在隔离网络访问 `checkin:3000`。避免暴露未认证的后端和 VNC 端口。
+- 仅改端口时保留现有镜像版本，注意示例的 `pull_policy: always` 会拉取镜像。已有配置若写死了端口，设置 `CHECKIN_PORT` 无效。应在原管理工具中修改映射，例如 `127.0.0.1:9200:3000`，同步调整宿主机代理上游。外部网址未变时保留原来的外部来源。
+- 代理保留浏览器的 Host、Origin 和发给应用的 If-Match。检查访客无法读取页面和 API，管理员能保存变更。403 先核对浏览器来源与配置。实时更新卡住时检查 `/api/events` 是否被缓冲。手动登录无法连接时检查 `/api/runs/{id}/desktop` 的认证和 WebSocket 升级。
+- 执行器离线时看 `docker compose -f compose.example.yml logs --tail 100 checkin`，只摘录必要的脱敏错误。检查是否有第二个 Worker、数据目录权限和原密钥。使用目录挂载时需允许容器用户 1000:1000 读写。浏览器启动失败时检查 seccomp 文件、宿主机用户命名空间和共享内存，保留示例的沙箱设置。
+
+## 配置任务
+
+1. 在「模板」核对入口、脚本和引用它的任务。按名称和 ID 定位，避免重复创建。同一模板可能被多个任务共用。需要写新脚本时用 checkin-script。
+2. 创建任务时按脚本添加变量名，值可留空让用户在控制台填写。新任务默认暂停，失败截图默认关闭。改动已有任务时保留其余变量、时间点和开关。通过 API 操作或排查保存冲突时先读[任务与接口说明](references/tasks.md)。
+3. 每个任务独立配置北京时间。默认一组 `08:00`，正态标准差 20、指数平均延迟 20、最多提前 60、最多延后 120，单位为分钟。一天多次就新增独立时间点。要固定时刻可把四项都设为 0。
+4. 需要登录时由用户从任务行打开「手动登录」，核对站点、完成登录和验证并「保存并退出」。该操作会访问入口，保存浏览器资料，不执行脚本。保存成功仍需区分站点登录是否有效。
+5. 在用户要求试跑且已核对外部操作时才点「运行」。暂停也可手动运行。查看该次记录，区分已完成、需要人工处理和未确认。按用户要求启用调度，回读时间点、开关和下一次触发时间。手动登录、手动运行和定时运行共用一个浏览器，排队期间不要重复提交。
+
+## 更新与恢复
+
+等待队列空闲。记录现有镜像摘要、项目名和数据挂载。停服后将整个本地数据目录或卷做受保护的备份，包括数据库、`master.key`、`profiles/` 和 `artifacts/`。密钥缺失或不匹配时先找回原备份，勿生成新密钥覆盖。
+
+保留原卷和配置，选择目标镜像。示例 `up -d` 会重新拉取镜像。启动后核对版本、入口认证、Worker、任务数和调度。发现任务列表意外为空时先核对挂载。需要回退时，停服后使用原镜像和与其匹配的整套备份，避免两个实例并行执行。交付时说明访问地址、验证结果、实际变更和仍待用户完成的步骤，不输出凭据。

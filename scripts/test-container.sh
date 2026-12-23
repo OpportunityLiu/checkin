@@ -11,18 +11,18 @@ run_checkin_test() {
     --security-opt "seccomp=$PWD/deploy/chromium-seccomp.json" \
     "$@"
 }
-run_checkin_test --mount "type=bind,source=$PWD/tests,target=/app/tests,readonly" \
-  --mount "type=bind,source=$PWD/examples,target=/app/examples,readonly" \
-  -e CHECKIN_BROWSER_TEST=1 "$image" \
-  node --import tsx --test --test-concurrency=1 tests/*.test.ts
+# Mount only the files used by each suite. Local site fixtures stay on the host.
 set --
+for file in tests/*.test.ts examples/basic.js; do
+  set -- "$@" --mount "type=bind,source=$PWD/$file,target=/app/$file,readonly"
+done
+run_checkin_test "$@" -e CHECKIN_BROWSER_TEST=1 "$image" \
+  node --import tsx --test --test-concurrency=1 tests/*.test.ts
+set -- --mount "type=bind,source=$PWD/tests/proxy.mjs,target=/app/tests/proxy.mjs,readonly"
 if [ -n "${CHECKIN_PREVIEW_DIR:-}" ]; then
-  set -- --mount "type=bind,source=$CHECKIN_PREVIEW_DIR,target=/preview" -e CHECKIN_PREVIEW_DIR=/preview
+  set -- "$@" --mount "type=bind,source=$CHECKIN_PREVIEW_DIR,target=/preview" -e CHECKIN_PREVIEW_DIR=/preview
 fi
-if [ -n "${CHECKIN_TEST_CADDY:-}" ]; then
-  set -- "$@" --mount "type=bind,source=$CHECKIN_TEST_CADDY,target=/tmp/caddy,readonly" \
-    --mount "type=bind,source=$PWD/deploy/checkin.caddy.example,target=/tmp/site.caddy,readonly" \
-    -e CHECKIN_TEST_CADDY=1
-fi
-run_checkin_test -i "$@" "$image" node --input-type=module < tests/smoke.mjs
-run_checkin_test -i "$@" "$image" node --input-type=module < tests/login-smoke.mjs
+for file in tests/smoke.mjs tests/login-smoke.mjs; do
+  run_checkin_test "$@" --mount "type=bind,source=$PWD/$file,target=/app/$file,readonly" \
+    "$image" node "$file"
+done

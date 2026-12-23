@@ -1,0 +1,55 @@
+# 任务与接口说明
+
+优先从控制台配置。需要批量配置或诊断接口时，通过已获授权的同源客户端操作。先核对目标版本的 `lib/api.ts`、`lib/validation.ts` 和 `lib/store.ts`。使用实际入口来源和正常认证。写请求带 `Origin`，JSON 请求带 `Content-Type: application/json`，请求体上限 512 KiB。
+
+## 查询和新建
+
+- `GET /api/state?summary=1` 返回 `workerOnline`、`templates`、`tasks` 和每个任务最近一条运行摘要 `runs`。模板仍含完整脚本，只提取必要字段。任务的 `variableNames` 是全部变量名，`emptyVariableNames` 是待填写项，接口不回显值。
+- 缺少模板时用 `POST /api/templates` 创建，只传 `name`、`url`、`script`。名称 1 至 80 字符，入口为不含账号密码的完整 HTTP(S) 网址，最长 2048 字符。脚本为非空异步 JS 函数体，最多 10 万字符。成功返回 201 和含 `id` 的模板。
+- 用 `POST /api/tasks` 创建任务，成功返回 201。下例的 `7` 要替换为实际模板 ID。按脚本需要填变量名，无变量传 `{}`。两组时间分别为默认早间分布与固定晚间时刻。
+
+```json
+{
+  "name": "示例任务",
+  "templateId": 7,
+  "enabled": false,
+  "screenshot": false,
+  "variables": { "username": "" },
+  "schedule": {
+    "points": [
+      { "time": "08:00", "sigma": 20, "tau": 20, "before": 60, "after": 120 },
+      { "time": "19:30", "sigma": 0, "tau": 0, "before": 0, "after": 0 }
+    ]
+  }
+}
+```
+
+时间点 1 至 1440 组，`HH:mm` 不可重复。四个参数都是 0 至 1439 的整数分钟。每组每天抽一次，按提前、延后上限和当天边界截断。默认触发范围为 07:00 至 10:00，实际开始可能因排队延后。启用后 `nextAt` 是最早的触发时刻，单位为毫秒。暂停时为 `null`。
+
+变量最多 50 个，名称匹配 `^[a-zA-Z_$][a-zA-Z0-9_$]{0,63}$`，排除 `__proto__`、`prototype`、`constructor`。值只能是字符串，每项最多 16384 字符。
+
+## 修改时保留变量
+
+`PUT /api/tasks/{id}` 和 `PUT /api/templates/{id}` 都需要完整的可写字段和带双引号的 `If-Match` 版本头。用刚读取的对应记录的 `updatedAt` 生成。不要把响应中的只读字段传回去。已有任务的 `templateId` 不能变。
+
+**保留已有变量必须发送该键和空字符串。省略键会删除对应变量。** 下面的函数只生成暂停任务的请求参数，保留变量、截图设置和全部调度点。调用方通过已认证的同源客户端发送请求。其他修改只改目标字段。
+
+```js
+function pauseRequest(task) {
+  const { name, templateId, screenshot, schedule } = task
+  const variables = Object.fromEntries(task.variableNames.map(key => [key, '']))
+  return {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'If-Match': JSON.stringify(String(task.updatedAt)) },
+    body: JSON.stringify({ name, templateId, enabled: false, screenshot, schedule, variables }),
+  }
+}
+```
+
+- 428 检查版本头是否缺失或格式错误。412 重新读取记录并对比差异，保留并发修改。写入超时先查询实际结果，避免重复新建或执行。
+- 409 表示冲突。排队或运行中的任务暂时不能保存修改，包括暂停。修改模板时，引用它的所有任务都必须空闲。等空闲后重新读取版本再提交。
+- 修改成功后检查 `enabled`、`schedule.points`、`nextAt` 和两组变量名。暂停只影响后续调度。删除任务会清理历史、资料和截图，勿用删除重建来排查开关问题。
+
+## 运行记录
+
+仅在用户需要实际运行时向 `POST /api/tasks/{id}/run` 发送 `{}`。202 表示入队，记录响应中的运行 ID。用 `GET /api/runs/{id}` 查看状态，`queued`、`running` 均未结束。需要回看时用 `GET /api/tasks/{id}/runs?summary=1` 定位，`GET /api/runs/{id}/logs` 下载日志。日志与截图默认保留 30 天。未确认、取消或超时后先核实站点结果，再决定是否重试。

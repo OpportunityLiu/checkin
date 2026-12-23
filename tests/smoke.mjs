@@ -11,32 +11,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { fixtureUser, startTestProxy } from './proxy.mjs'
 
 const tmp = mkdtempSync(join(tmpdir(), 'checkin-smoke-'))
-const proxy = process.env.CHECKIN_TEST_CADDY === '1'
-const origin = proxy ? 'http://127.0.0.1:8924' : 'http://127.0.0.1:3000'
-// Test the site's actual forward_auth route in the isolated container.
-const webdav = createServer((req, res) => {
-  // forward_auth rewrites the path and preserves the original query string.
-  if (req.method !== 'GET' || new URL(req.url, origin).pathname !== '/webdav/')
-    return res.writeHead(404).end()
-  if (req.headers['x-forwarded-uri'] === '/denied') return res.writeHead(401).end()
-  if (req.headers['if-match']) return res.writeHead(412).end('WebDAV precondition failed')
-  res.writeHead(200).end()
-})
-let caddy
-if (proxy) {
-  webdav.listen(8080, '127.0.0.1')
-  await once(webdav, 'listening')
-  const site = readFileSync('/tmp/site.caddy', 'utf8')
-    .replace('checkin.example.com', origin)
-    .replace('import tls', '')
-    .replace('reverse_proxy 127.0.0.1:8924', 'reverse_proxy 127.0.0.1:3000')
-  caddy = spawn('/tmp/caddy', ['run', '--config', '-', '--adapter', 'caddyfile'], {
-    stdio: ['pipe', 'ignore', 'inherit'],
-  })
-  caddy.stdin.end('{\n admin off\n persist_config off\n}\n' + site)
-}
+const proxy = await startTestProxy()
+const { origin, call } = proxy
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
 const bundled = binaryInfo()
@@ -93,19 +72,16 @@ async function checkLifecycle(run, status) {
   assert.equal(ends().length, 1)
   assert.ok(ends()[0].includes('END status=' + status), '结束日志应与运行记录状态一致')
 }
-const call = async (path, body) => {
-  const req =
-    body === undefined
-      ? {}
-      : {
-          method: 'POST',
-          headers: { Origin: origin, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-  const res = await fetch(origin + '/api/' + path, req)
-  assert.ok(res.ok, path + ' ' + res.status)
-  return res.json()
+async function expectRefresh(reader) {
+  let event = ''
+  while (!event.includes('\n\n')) {
+    const { value, done } = await reader.read()
+    assert.ok(!done, '未收到刷新事件，连接已关闭')
+    event += value
+  }
+  assert.match(event, /^data: refresh\n\n/)
 }
+
 async function waitFor(test) {
   for (let i = 0; i < 160; i++) {
     if (child.exitCode !== null) throw new Error('应用提前退出')
@@ -166,7 +142,7 @@ async function verifyLongLogs(page, add, click) {
   )
   const displayed = await page.$eval('dialog[open]', (el) => el.textContent)
   assert.ok(displayed.includes(line) && displayed.includes(result), '网页须显示完整日志和结果')
-  const attachment = await fetch(await download.evaluate((a) => a.href))
+  const attachment = await proxy.request(await download.evaluate((a) => a.getAttribute('href')))
   assert.equal(attachment.status, 200)
   assert.match(attachment.headers.get('content-type'), /^text\/plain;\s*charset=utf-8/i)
   assert.match(attachment.headers.get('content-disposition'), /^attachment/i)
@@ -247,6 +223,7 @@ async function verifyConsole(add, first, templateId) {
   })
   try {
     const page = await browser.newPage()
+    await page.authenticate(fixtureUser)
     page.setDefaultTimeout(12000)
     const click = async (selector) => {
       const element = await page.waitForSelector(selector, { visible: true })
@@ -506,9 +483,19 @@ try {
     }
   })
   const empty = await call('state')
-  if (proxy) assert.equal((await fetch(origin + '/denied')).status, 401)
   assert.equal(empty.tasks.length, 0)
-  assert.equal((await fetch(origin + '/monaco/vs/loader.js')).status, 200)
+  for (const path of ['/', '/api/state', '/api/events']) {
+    assert.equal((await fetch(origin + path)).status, 401)
+  }
+  const foreign = await proxy.request('/api/state', { headers: { Origin: 'https://different.invalid' } })
+  assert.equal(foreign.status, 403)
+  assert.equal((await proxy.request('/monaco/vs/loader.js')).status, 200)
+  // Both the initial event and a subsequent update must arrive before the response ends.
+  const events = await proxy.request('/api/events')
+  assert.equal(events.status, 200)
+  assert.match(events.headers.get('content-type'), /^text\/event-stream/)
+  const reader = events.body.pipeThrough(new TextDecoderStream()).getReader()
+  await expectRefresh(reader)
   const url = 'http://127.0.0.1:' + fixture.address().port + '/'
   const template = await call('templates', {
     name: '测试',
@@ -527,6 +514,9 @@ try {
     return { status:'success',message:'复核通过' }
   `,
   })
+  await expectRefresh(reader)
+  await reader.cancel()
+  console.log('PASS: proxy authentication, origin checks and live event stream')
   const add = (name, enabled, templateId = template.id) =>
     call('tasks', {
       templateId,
@@ -608,15 +598,13 @@ try {
       ', redaction and single-browser manual + timer queue',
   )
   await verifyConsole(add, first, template.id)
-  if (proxy) {
-    const stale = await fetch(origin + '/api/tasks/' + timed.id, {
-      method: 'DELETE',
-      headers: { Origin: origin, 'If-Match': '"' + timed.updatedAt + '"' },
-    })
-    assert.equal(stale.status, 412)
-    assert.match((await stale.json()).error, /其他页面更新/)
-    console.log('PASS: Caddy forward_auth, toggle off/on/off and stale update protection')
-  }
+  const stale = await proxy.request('/api/tasks/' + timed.id, {
+    method: 'DELETE',
+    headers: { Origin: origin, 'If-Match': '"' + timed.updatedAt + '"' },
+  })
+  assert.equal(stale.status, 412)
+  assert.match((await stale.json()).error, /其他页面更新/)
+  console.log('PASS: proxied If-Match, toggle off/on/off and stale update protection')
   const failureTemplate = await call('templates', {
     name: '异常日志',
     url,
@@ -633,8 +621,7 @@ try {
   assert.doesNotMatch(JSON.stringify(failed), /private-test-value/)
   console.log('PASS: live Worker stdout/stderr, log levels, redaction, completion, cancellation and errors')
 } finally {
-  caddy?.kill('SIGTERM')
-  webdav.close()
+  proxy.close()
   child.kill('SIGTERM')
   fixture.close()
   await exited

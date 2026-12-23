@@ -10,16 +10,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { binaryInfo } from 'cloakbrowser'
 import puppeteer from 'puppeteer-core'
 import WebSocket from 'ws'
+import { authorization, fixtureUser, startTestProxy } from './proxy.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'checkin-login-'))
-const proxy = process.env.CHECKIN_TEST_CADDY === '1'
-const origin = proxy ? 'http://127.0.0.1:8924' : 'http://127.0.0.1:3000'
+const proxy = await startTestProxy()
+const { origin, call } = proxy
 const paths = []
-const authPaths = []
 const pasteSamples = [' clip-key-中文🧪!@#$% ', 'clip-button-尾部+&=🔵 ']
-const fixtureUser = { username: 'fixture', password: 'offline' }
-const authorization =
-  'Basic ' + Buffer.from(fixtureUser.username + ':' + fixtureUser.password).toString('base64')
 let stall = false
 const fixture = createServer((req, res) => {
   if (stall && req.url === '/') {
@@ -58,15 +55,6 @@ const fixture = createServer((req, res) => {
       fetch('/ready')
     </script>`)
 })
-const webdav = createServer((req, res) => {
-  if (req.method !== 'GET' || new URL(req.url, origin).pathname !== '/webdav/')
-    return res.writeHead(404).end()
-  if (req.headers.authorization !== authorization)
-    return res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Checkin fixture"' }).end()
-  authPaths.push(req.headers['x-forwarded-uri'])
-  res.writeHead(200).end()
-})
-let caddy
 let child
 let browser
 const output = []
@@ -74,18 +62,6 @@ const output = []
 async function start() {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
-  if (proxy) {
-    webdav.listen(8080, '127.0.0.1')
-    await once(webdav, 'listening')
-    const site = readFileSync('/tmp/site.caddy', 'utf8')
-      .replace('checkin.example.com', origin)
-      .replace('import tls', '')
-      .replace('reverse_proxy 127.0.0.1:8924', 'reverse_proxy 127.0.0.1:3000')
-    caddy = spawn('/tmp/caddy', ['run', '--config', '-', '--adapter', 'caddyfile'], {
-      stdio: ['pipe', 'ignore', 'inherit'],
-    })
-    caddy.stdin.end('{\n admin off\n persist_config off\n}\n' + site)
-  }
   child = spawn(process.execPath, ['scripts/start.mjs'], {
     env: { ...process.env, CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -117,20 +93,6 @@ async function start() {
     screenshot: true,
     schedule: { points: [{ time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }] },
   })
-}
-async function call(path, body) {
-  const options =
-    body === undefined
-      ? {}
-      : {
-          method: 'POST',
-          headers: { Origin: origin, 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-  if (proxy) options.headers = { ...options.headers, Authorization: authorization }
-  const res = await fetch(origin + '/api/' + path, { ...options, signal: AbortSignal.timeout(7000) })
-  assert.ok(res.ok, path + ' HTTP ' + res.status)
-  return res.json()
 }
 async function until(label, check, timeout = 30000) {
   const limit = Date.now() + timeout
@@ -174,7 +136,7 @@ async function exerciseUI(task) {
       { permission: { name: 'clipboard-read' }, state: 'granted' },
       { permission: { name: 'clipboard-write' }, state: 'granted' },
     )
-  if (proxy) await page.authenticate(fixtureUser)
+  await page.authenticate(fixtureUser)
   page.setDefaultTimeout(30000)
   page.on('pageerror', (error) => output.push('UI ' + error.message + '\n'))
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
@@ -193,7 +155,7 @@ async function exerciseUI(task) {
   await until('加载模拟首页', () => paths.includes('/ready'))
   assert.ok((await latest(run.id)).loginReady)
   assert.ok(!desktopStopped())
-  if (proxy) assert.ok(authPaths.includes('/api/runs/' + run.id + '/desktop'), '桌面连接应经过 Caddy 认证')
+  assert.ok(proxy.upgrades.has('/api/runs/' + run.id + '/desktop'), '桌面连接应经过代理认证')
   const loginUrl = origin + '/#/tasks/' + task.id + '/login'
   const runIds = async () => (await call('state')).runs.map((r) => r.id)
   assert.ok(page.url() === loginUrl, '登录链接只能包含任务路径')
@@ -299,10 +261,10 @@ async function exerciseUI(task) {
   return token
 }
 
-function desktop(id, browserOrigin = origin) {
+function desktop(id, browserOrigin = origin, authenticated = true) {
   return new WebSocket(origin.replace(/^http/, 'ws') + '/api/runs/' + id + '/desktop', 'binary', {
     origin: browserOrigin,
-    headers: proxy ? { Authorization: authorization } : {},
+    headers: authenticated ? { Authorization: authorization } : {},
     handshakeTimeout: 5000,
   })
 }
@@ -337,6 +299,8 @@ async function rejected(id, token, browserOrigin = origin) {
 async function exerciseBoundary(task, previousToken) {
   const { run, token } = await call('tasks/' + task.id + '/login', {})
   await until('第二次手动登录就绪', async () => (await latest(run.id))?.loginReady)
+  const unauthenticated = desktop(run.id, origin, false)
+  await assert.rejects(once(unauthenticated, 'open'), /Unexpected server response: 401/)
   await rejected(run.id, token, 'https://different.invalid')
   await rejected(run.id, previousToken)
   await rejected(run.id, undefined)
@@ -358,7 +322,9 @@ async function exerciseBoundary(task, previousToken) {
   await until('取消后回收登录桌面', desktopStopped, 5000)
   assert.ok(!JSON.stringify(await call('state')).includes(token))
   assert.ok(!output.join('').includes(token))
-  console.log('PASS: desktop origin, missing and stale token rejection, cancellation and desktop cleanup')
+  console.log(
+    'PASS: proxy authentication, desktop origin, missing and stale token rejection, cancellation and desktop cleanup',
+  )
 }
 
 async function cancelWhileLoading(task) {
@@ -390,15 +356,13 @@ try {
   throw error
 } finally {
   await browser?.close().catch(() => {})
-  for (const process of [child, caddy]) {
-    if (!process || process.exitCode !== null || process.signalCode) continue
-    const exited = once(process, 'exit')
-    process.kill('SIGTERM')
+  proxy.close()
+  if (child && child.exitCode === null && !child.signalCode) {
+    const exited = once(child, 'exit')
+    child.kill('SIGTERM')
     await exited
   }
   fixture.closeAllConnections()
   fixture.close()
-  webdav.closeAllConnections()
-  webdav.close()
   rmSync(dir, { recursive: true, force: true })
 }

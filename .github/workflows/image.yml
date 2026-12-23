@@ -34,18 +34,17 @@ jobs:
           tag=$(./scripts/image-tag.sh "$GITHUB_REF")
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Validate Compose example
+        run: docker compose -f deploy/compose.example.yml config --quiet
+
       - name: Build production image
         run: |
           docker build --tag checkin:ci \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
 
-      - name: Run offline tests with a temporary database and Caddy
-        run: |
-          container=$(docker create caddy:2-alpine)
-          trap 'docker rm -v "$container" >/dev/null' EXIT
-          docker cp "$container:/usr/bin/caddy" "$RUNNER_TEMP/caddy"
-          CHECKIN_TEST_CADDY="$RUNNER_TEMP/caddy" ./scripts/test-container.sh checkin:ci
+      - name: Run offline tests with a temporary database and local proxy
+        run: ./scripts/test-container.sh checkin:ci
 
       - name: Publish the tested image
         if: steps.destination.outputs.image != ''
