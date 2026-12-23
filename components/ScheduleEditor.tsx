@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { distribution } from '@/lib/distribution'
 import { MAX_POINTS, type Schedule, type SchedulePoint } from '@/lib/types'
+import { useTime } from './Time'
 import s from './ScheduleEditor.module.css'
 
 const fields = [
@@ -93,6 +94,7 @@ type Props = {
 }
 
 export default function ScheduleEditor({ schedule, onChange }: Props) {
+  const { timeZone } = useTime()
   const { points } = schedule
   const [index, setIndex] = useState(0)
   const point = points[index]
@@ -121,7 +123,7 @@ export default function ScheduleEditor({ schedule, onChange }: Props) {
     <section className={s.editor} aria-label="每日时间点">
       <div className={s.head}>
         <strong>每日时间点</strong>
-        <small>北京时间</small>
+        <small>{timeZone}</small>
         <button
           type="button"
           onClick={add}

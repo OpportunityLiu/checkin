@@ -59,25 +59,6 @@ export function useSnapshot() {
   return { state, error, refresh }
 }
 
-const dateFmt = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-})
-const timeFmt = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-})
-
-export const date = (at: number) => dateFmt.format(at)
-export const clock = (at: number) => timeFmt.format(at)
 export function elapsed(run: Run) {
   if (!run.startedAt || !run.endedAt) return ''
   return ((run.endedAt - run.startedAt) / 1000).toFixed(1) + ' 秒'

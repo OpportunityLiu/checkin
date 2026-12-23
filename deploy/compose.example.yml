@@ -9,6 +9,7 @@ services:
     ports:
       - "127.0.0.1:${CHECKIN_PORT:-8924}:3000"
     environment:
+      TZ: "${TZ:-Asia/Shanghai}"
       CHECKIN_ORIGIN: "${CHECKIN_ORIGIN:-http://127.0.0.1:${CHECKIN_PORT:-8924}}"
     volumes:
       - checkin-data:/data

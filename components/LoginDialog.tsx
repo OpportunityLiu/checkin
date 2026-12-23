@@ -3,7 +3,8 @@ import { CheckCircle2, CircleAlert, ClipboardPaste, LoaderCircle, Monitor, Refre
 import type RFB from '@novnc/novnc'
 import type { Run } from '@/lib/types'
 import { MAX_PASTE_LENGTH } from '@/lib/types'
-import { clock, errorOf, isBusy, request } from './DashboardData'
+import { errorOf, isBusy, request } from './DashboardData'
+import { useTime } from './Time'
 import { ErrorNote } from './Shell'
 import s from './Dashboard.module.css'
 import styles from './LoginDialog.module.css'
@@ -121,6 +122,7 @@ export default function LoginDialog({
   loadError: string
   onClose: () => void
 }) {
+  const { clock, timeZone } = useTime()
   const dialog = useRef<HTMLDialogElement>(null)
   const viewer = useRef<HTMLDivElement>(null)
   const [pasting, setPasting] = useState(false)
@@ -307,7 +309,7 @@ export default function LoginDialog({
             <p className={s.hint}>
               仅登录，不执行签到。占用浏览器期间，其他任务排队等待。
               <br />
-              启动后 10 分钟自动结束{run.startedAt && '（北京时间 ' + clock(run.startedAt + 600000) + '）'}
+              启动后 10 分钟自动结束{run.startedAt && `（${timeZone} ${clock(run.startedAt + 600000)}）`}
               。提前结束也可能保留已写入的资料。
             </p>
             <button

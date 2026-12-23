@@ -6,6 +6,7 @@ import { LoaderCircle } from 'lucide-react'
 import type { Run, Snapshot, Task, TaskInput, Template, TemplateInput } from '@/lib/types'
 import { ErrorNote, Header } from '@/components/Shell'
 import { NavigationProvider, useNavigation } from '@/components/Navigation'
+import { TimeProvider } from '@/components/Time'
 import { routeTitle, type Route } from '@/components/Routes'
 import { TaskTable, TemplateTable } from '@/components/Dashboard'
 import { errorOf, isBusy, request, togglePayload, useSnapshot } from '@/components/DashboardData'
@@ -149,7 +150,7 @@ function Dashboard() {
   }
 
   return (
-    <>
+    <TimeProvider timeZone={state?.timeZone}>
       <title>{[name, title, 'Checkin'].filter(Boolean).join(' · ')}</title>
       <Header tab={tab} editing={editing ? title : undefined} online={state?.workerOnline} />
       {editing ? (
@@ -261,6 +262,6 @@ function Dashboard() {
           error={error || loadError}
         />
       )}
-    </>
+    </TimeProvider>
   )
 }

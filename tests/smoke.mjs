@@ -16,6 +16,15 @@ import { fixtureUser, startTestProxy } from './proxy.mjs'
 const tmp = mkdtempSync(join(tmpdir(), 'checkin-smoke-'))
 const proxy = await startTestProxy()
 const { origin, call } = proxy
+// Only the temporary service gets this zone. The dashboard browser keeps the image default.
+const timeZone = 'America/Los_Angeles'
+const logStamp = new Intl.DateTimeFormat('sv-SE', {
+  timeZone,
+  dateStyle: 'short',
+  timeStyle: 'medium',
+}).format
+const uiDate = (at) => logStamp(at).slice(5).replace('-', '/')
+const uiClock = (at) => logStamp(at).slice(-8)
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
 const bundled = binaryInfo()
@@ -48,6 +57,7 @@ fixture.listen(0, '127.0.0.1')
 await once(fixture, 'listening')
 const env = {
   ...process.env,
+  TZ: timeZone,
   CHECKIN_DATA_DIR: tmp,
   CHECKIN_ORIGIN: origin,
 }
@@ -144,15 +154,25 @@ async function verifyLongLogs(page, add, click) {
   )
   const displayed = await page.$eval('dialog[open]', (el) => el.textContent)
   assert.ok(displayed.includes(line) && displayed.includes(result), '网页须显示完整日志和结果')
+  assert.ok(displayed.includes(timeZone) && displayed.includes(uiDate(detail.createdAt)))
+  assert.ok(displayed.includes(uiClock(detail.startedAt) + ' 开始'))
+  assert.deepEqual(
+    await page.$$eval('dialog[open] time', (nodes) => nodes.map((node) => node.textContent)),
+    detail.logs.map((entry) => uiClock(entry.at)),
+  )
   const attachment = await proxy.request(await download.evaluate((a) => a.getAttribute('href')))
   assert.equal(attachment.status, 200)
   assert.match(attachment.headers.get('content-type'), /^text\/plain;\s*charset=utf-8/i)
   assert.match(attachment.headers.get('content-disposition'), /^attachment/i)
   const text = await attachment.text()
   assert.ok(text.includes(line) && text.includes('sequence-169') && text.includes(result), '附件须保留全文')
+  assert.ok(text.startsWith(`Checkin task=${task.id} run=${run.id} trigger=manual (${timeZone})\n`))
+  const last = detail.logs.find((entry) => entry.message === 'sequence-169')
+  assert.ok(text.includes(`\n${logStamp(last.at)} sequence-169\n`))
+  assert.ok(text.endsWith(`${logStamp(detail.endedAt)} status=success ${result}\n`))
   for (const value of [displayed, text, JSON.stringify(detail)])
     assert.ok(!/private-test-value|已截断|�/.test(value), '任何输出均须脱敏且保持原文')
-  console.log('PASS: full Unicode logs, 170 ordered entries, long result, redaction, UI and download')
+  console.log('PASS: full Unicode logs, 170 ordered entries, redaction and server time in UI and download')
 }
 
 const route = (page) => new URL(page.url()).hash.split('?')[0]
@@ -233,8 +253,19 @@ async function verifyConsole(add, first, templateId) {
     }
     await page.goto(origin, { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('[title="执行器在线"]')
+    const summary = await call('state?summary=1')
+    assert.equal(summary.timeZone, timeZone)
+    const timed = summary.tasks.find((task) => task.name === '定时')
+    const previous = summary.runs.find((run) => run.taskId === timed.id)
+    const next = uiClock(timed.nextAt)
+    assert.ok(next >= '07:00:00' && next <= '10:00:00', '下次执行应在服务时区的早间窗口内')
+    const metric = await page.$eval('div[title="定时"]', (el) => el.textContent)
+    assert.ok(metric.includes(timeZone) && metric.includes(uiDate(timed.nextAt)))
+    const row = await page.$eval('a[title="定时"]', (el) => el.closest('tr').textContent)
+    assert.ok(row.includes('下次 ' + uiDate(timed.nextAt)) && row.includes(uiDate(previous.startedAt)))
     await click('main h1 + button')
     await page.waitForSelector('dialog[open]')
+    assert.equal(await page.$eval('section[aria-label="每日时间点"] small', (el) => el.textContent), timeZone)
     const field = (label) => 'input[aria-label="' + label + '"]'
     const params = ['基准时间', '正态标准差', '指数平均延迟', '最多提前', '最多延后']
     const defaults = await Promise.all(params.map((name) => page.$eval(field(name), (el) => el.value)))
@@ -406,6 +437,8 @@ async function verifyConsole(add, first, templateId) {
     await click('nav a:last-child')
     await page.waitForSelector('a[title="测试"]')
     assert.equal(route(page), '#/templates')
+    const templates = await page.$eval('section[aria-label="模板列表"]', (el) => el.textContent)
+    assert.ok(templates.includes(timeZone) && templates.includes(uiDate(summary.templates[0].updatedAt)))
     await page.goBack()
     await page.waitForSelector('a[title="定时测试"]')
     assert.ok(['', '#/tasks'].includes(route(page)))
@@ -486,6 +519,7 @@ try {
   })
   const empty = await call('state')
   assert.equal(empty.tasks.length, 0)
+  assert.equal(empty.timeZone, timeZone)
   for (const path of ['/', '/api/state', '/api/events']) {
     assert.equal((await fetch(origin + path)).status, 401)
   }
@@ -563,8 +597,14 @@ try {
   assert.ok(first.endedAt <= second.startedAt)
   for (const r of [first, second]) {
     assert.equal(r.status, 'success', r.message)
+    assert.ok(r.startedAt && r.endedAt >= r.startedAt)
     assert.ok(r.logs.some((l) => l.message === '***'))
     await checkLifecycle(r, 'success')
+    // Worker output and SQLite sample Date.now() separately and may straddle a second.
+    const stamps = new Set()
+    for (let second = Math.floor(r.startedAt / 1000); second <= r.endedAt / 1000; second++) {
+      stamps.add(logStamp(second * 1000))
+    }
     for (const method of ['direct', 'log', 'info', 'debug', 'warn', 'error']) {
       const level = ['direct', 'log'].includes(method) ? 'INFO' : method.toUpperCase()
       const stream = ['WARN', 'ERROR'].includes(level) ? 'stderr' : 'stdout'
@@ -575,6 +615,7 @@ try {
       )
       const lines = runLines(r, stream).filter((line) => line.includes(marker))
       assert.equal(lines.length, 1, marker + ' must appear once on ' + stream)
+      assert.ok(stamps.has(lines[0].split(' [Checkin] ')[0]), stream + ' 应按服务时区记录运行时间')
       assert.ok(lines[0].includes(level) && lines[0].includes('***'), marker)
     }
   }

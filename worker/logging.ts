@@ -1,4 +1,5 @@
 import { types } from 'node:util'
+import { logClock } from '../lib/timezone'
 import type { Run } from '../lib/types'
 
 export type Level = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'
@@ -56,12 +57,6 @@ export function scriptConsole(emit: Emit, redact: (text: string) => string) {
   return { log: info, info, dir: info, debug: write('DEBUG'), warn: write('WARN'), error: write('ERROR') }
 }
 
-const clock = new Intl.DateTimeFormat('sv-SE', {
-  dateStyle: 'short',
-  timeStyle: 'medium',
-  timeZone: 'Asia/Shanghai',
-})
-
 // Docker's json-file driver can split at 16 KiB even inside a UTF-8 character.
 // Keep the prefix on every part so filtering by task or run retains the whole output.
 const dockerLineBytes = 16 * 1024
@@ -82,7 +77,7 @@ export function runLogger(run: Run, name: string) {
     ' name=' +
     escapeLine(JSON.stringify(name))
   return (level: Level, message: string) => {
-    const header = clock.format(Date.now()) + ' ' + prefix + ' ' + level + ' '
+    const header = logClock.format(Date.now()) + ' ' + prefix + ' ' + level + ' '
     const text = escapeLine(message)
     const write = level === 'ERROR' || level === 'WARN' ? console.error : console.log
     const available = dockerLineBytes - Buffer.byteLength(header) - 1

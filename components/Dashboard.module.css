@@ -289,6 +289,7 @@
   color: var(--warn);
 }
 .metrics span {
+  overflow-wrap: anywhere;
   font-size: 13px;
   color: var(--muted);
   line-height: 1.6;
@@ -414,6 +415,7 @@
   border-top: 1px solid var(--line);
 }
 .table th {
+  overflow-wrap: anywhere;
   background: var(--bg);
   font-size: 13px;
   font-weight: 500;
@@ -683,6 +685,7 @@
   margin-right: 3px;
 }
 .hint {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.65;
@@ -935,6 +938,7 @@
     margin: 0 0 0 auto;
   }
   .table td[data-label]::before {
+    overflow-wrap: anywhere;
     content: attr(data-label);
     color: var(--muted);
   }

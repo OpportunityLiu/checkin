@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { pasteText } from './desktop'
 import { Store } from './store'
+import { logClock } from './timezone'
 import { MAX_PASTE_LENGTH } from './types'
 import { AppError } from './validation'
 
@@ -95,18 +96,13 @@ function events(store: Store, signal: AbortSignal) {
   })
 }
 
-const logClock = new Intl.DateTimeFormat('sv-SE', {
-  dateStyle: 'short',
-  timeStyle: 'medium',
-  timeZone: 'Asia/Shanghai',
-})
-
 function downloadLogs(store: Store, id: number) {
+  const { timeZone } = store.runtime()
   const run = store.runHeader(id)
   const encoder = new TextEncoder()
   // The header pins the last log ID, so downloads of active runs have a fixed end.
   function* lines() {
-    yield `Checkin task=${run.taskId} run=${run.id} trigger=${run.trigger} (Asia/Shanghai)\n`
+    yield `Checkin task=${run.taskId} run=${run.id} trigger=${run.trigger} (${timeZone})\n`
     for (const line of store.logEntries(run)) yield logClock.format(line.at) + ' ' + line.message + '\n'
     if (run.endedAt) yield logClock.format(run.endedAt) + ' '
     yield 'status=' + run.status + ' ' + run.message + '\n'

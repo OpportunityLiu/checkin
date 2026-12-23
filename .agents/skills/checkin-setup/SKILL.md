@@ -11,7 +11,8 @@ description: 安装、升级和配置 OpportunityLiu/checkin 浏览器签到服�
 
 1. 确认 Docker 主机为 Linux amd64 或 arm64，并已安装 Compose。两种架构共用镜像标签，按主机架构自动拉取。固定旧标签时先用 `docker buildx imagetools inspect` 检查它是否包含目标平台。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
 2. 默认镜像为 `ghcr.io/opportunityliu/checkin:latest`，单实例，命名卷持久化到 `/data`。检查项目名 `checkin` 和本机端口 8924 是否冲突。要更改端口，在 `deploy/.env` 设 `CHECKIN_PORT`。按需参考 `deploy/.env.example`，保留已有配置。
-3. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
+3. 用 `TZ` 设置服务时区，默认 `Asia/Shanghai`。在 `deploy/.env` 中可设置 `TZ=UTC` 等 IANA 时区名称。Web 和 Worker 必须使用同一时区。更换时区后，已有时间点保留当地日期和时分秒，已错过的触发点不补跑。
+4. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
 
 ```sh
 cd deploy
@@ -24,7 +25,7 @@ docker compose -f compose.example.yml ps
 
 ```sh
 curl -fsS 'http://127.0.0.1:8924/api/state?summary=1' |
-  python3 -c 'import json,sys; s=json.load(sys.stdin); print("workerOnline",s["workerOnline"],"tasks",len(s["tasks"])); sys.exit(s["workerOnline"] is not True)'
+  python3 -c 'import json,sys; s=json.load(sys.stdin); print("workerOnline",s["workerOnline"],"timeZone",s["timeZone"],"tasks",len(s["tasks"])); sys.exit(s["workerOnline"] is not True)'
 ```
 
 ## 入口和故障定位
@@ -38,7 +39,7 @@ curl -fsS 'http://127.0.0.1:8924/api/state?summary=1' |
 
 1. 在「模板」核对入口、脚本和引用它的任务。按名称和 ID 定位，避免重复创建。同一模板可能被多个任务共用。需要写新脚本时用 checkin-script。
 2. 创建任务时按脚本添加变量名，值可留空让用户在控制台填写。新任务默认暂停，失败截图默认关闭。改动已有任务时保留其余变量、时间点和开关。通过 API 操作或排查保存冲突时先读[任务与接口说明](references/tasks.md)。
-3. 每个任务独立配置北京时间。默认一组 `08:00`，正态标准差 20、指数平均延迟 20、最多提前 60、最多延后 120，单位为分钟。一天多次就新增独立时间点。要固定时刻可把四项都设为 0。
+3. 核对「下次运行」显示的服务时区，每个任务独立配置时间点。默认一组 `08:00`，正态标准差 20、指数平均延迟 20、最多提前 60、最多延后 120，单位为分钟。一天多次就新增独立时间点。要固定时刻可把四项都设为 0。
 4. 需要登录时由用户从任务行打开「手动登录」，核对站点、完成登录和验证并「保存并退出」。该操作会访问入口，保存浏览器资料，不执行脚本。保存成功仍需区分站点登录是否有效。
 5. 在用户要求试跑且已核对外部操作时才点「运行」。暂停也可手动运行。查看该次记录，区分已完成、需要人工处理和未确认。按用户要求启用调度，回读时间点、开关和下一次触发时间。手动登录、手动运行和定时运行共用一个浏览器，排队期间不要重复提交。
 

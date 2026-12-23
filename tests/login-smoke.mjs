@@ -15,6 +15,7 @@ import { authorization, fixtureUser, startTestProxy } from './proxy.mjs'
 const dir = mkdtempSync(join(tmpdir(), 'checkin-login-'))
 const proxy = await startTestProxy()
 const { origin, call } = proxy
+const timeZone = 'Australia/Adelaide'
 const paths = []
 const pasteSamples = [' clip-key-中文🧪!@#$% ', 'clip-button-尾部+&=🔵 ']
 let stall = false
@@ -63,7 +64,7 @@ async function start() {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
   child = spawn(process.execPath, ['scripts/start.mjs'], {
-    env: { ...process.env, CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
+    env: { ...process.env, TZ: timeZone, CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   for (const stream of [child.stdout, child.stderr]) {
@@ -78,6 +79,7 @@ async function start() {
   )
   const state = await call('state')
   assert.equal(state.tasks.length, 0, '应使用空白临时数据库')
+  assert.equal(state.timeZone, timeZone)
   const template = await call('templates', {
     name: '本机颜色偏好',
     url: 'http://127.0.0.1:' + fixture.address().port + '/',
@@ -153,7 +155,15 @@ async function exerciseUI(task) {
   const target = dialog + ' [data-desktop="connected"] canvas'
   await page.waitForSelector(target, { visible: true })
   await until('加载模拟首页', () => paths.includes('/ready'))
-  assert.ok((await latest(run.id)).loginReady)
+  const active = await latest(run.id)
+  assert.ok(active.loginReady)
+  const deadline = new Intl.DateTimeFormat('zh-CN', {
+    timeZone,
+    timeStyle: 'medium',
+    hourCycle: 'h23',
+  }).format(active.startedAt + 600_000)
+  const footer = await page.$eval(dialog + ' footer', (el) => el.textContent)
+  assert.ok(footer.includes(timeZone) && footer.includes(deadline), '登录截止时间应使用服务时区')
   assert.ok(!desktopStopped())
   assert.ok(proxy.upgrades.has('/api/runs/' + run.id + '/desktop'), '桌面连接应经过代理认证')
   const loginUrl = origin + '/#/tasks/' + task.id + '/login'

@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Download, ImageIcon, LoaderCircle, PencilLine } from 'lucide-react'
 import type { Run, Task } from '@/lib/types'
-import { clock, date, elapsed, errorOf, isBusy, request } from './DashboardData'
+import { elapsed, errorOf, isBusy, request } from './DashboardData'
+import { useTime } from './Time'
 import { Dialog, ErrorNote, Status } from './Shell'
 import { useNavigation } from './Navigation'
 import { RunButton } from './Dashboard'
@@ -9,6 +10,7 @@ import s from './Dashboard.module.css'
 
 // Other tasks may be emitting events while the user reads a long log.
 const LogOutput = memo(function LogOutput({ run }: { run: Run }) {
+  const { clock } = useTime()
   return (
     <div className={s.terminal}>
       {!run.logs.length && <span>{isBusy(run) ? '等待日志…' : '无日志输出'}</span>}
@@ -23,6 +25,7 @@ const LogOutput = memo(function LogOutput({ run }: { run: Run }) {
 })
 
 function RunDetails({ summary }: { summary: Run }) {
+  const { clock } = useTime()
   const { id, status, logVersion } = summary
   const [detail, setDetail] = useState<Run>()
   const [loadError, setLoadError] = useState('')
@@ -127,6 +130,7 @@ export default function TaskHistory({
   waiting: boolean
   error: string
 }) {
+  const { date, timeZone } = useTime()
   const [history, setHistory] = useState<Run[]>()
   const [loadError, setLoadError] = useState('')
   const { replace, navigate } = useNavigation()
@@ -204,7 +208,7 @@ export default function TaskHistory({
             <RunDetails key={run.id} summary={run} />
           </>
         )}
-        <p className={s.hint}>保留最近 30 天的记录，时间均为北京时间。</p>
+        <p className={s.hint}>保留最近 30 天的记录，时区为 {timeZone}。</p>
       </div>
     </Dialog>
   )

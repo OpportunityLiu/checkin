@@ -9,7 +9,7 @@ import { validateTask, validateTemplate } from '../lib/validation'
 import { handle } from '../lib/api'
 
 const fixed = (time: string): SchedulePoint => ({ time, sigma: 0, tau: 0, before: 0, after: 0 })
-const at = (time: string, day = 15) => Date.parse('2026-12-' + day + 'T' + time + '+08:00')
+const at = (time: string, day = 15) => Date.parse('2026-12-' + day + 'T' + time)
 function planFor(db: Store, id: number): Record<string, number> {
   const row = db.db.prepare('SELECT plan FROM tasks WHERE id=?').get(id)!
   return JSON.parse(String(row.plan))
@@ -440,10 +440,12 @@ test('较晚提交的手动任务不会吞掉已到期的两组定时任务', (t
 })
 
 test('从旧库迁移每日定时，保留原始配置并暂停无法等价转换的规则', (t) => {
+  t.mock.method(Date, 'now', () => at('06:00'))
   const { db, payload } = setup(t)
   const a = db.saveTask(payload)
   const b = db.saveTask(payload)
   const c = db.saveTask(payload)
+  const unscheduled = db.saveTask(payload)
   const time = '09:15'
   const daily = { mode: 'daily', time, end: '11:00', cron: '15 9 * * *' }
   db.manual(b.id)
@@ -451,10 +453,12 @@ test('从旧库迁移每日定时，保留原始配置并暂停无法等价转�
     .prepare(`INSERT INTO runs(taskId,status,"trigger",createdAt) VALUES(?,'queued','schedule',?)`)
     .run(c.id, Date.now())
   db.db.exec(
-    'ALTER TABLE tasks DROP COLUMN plan; ALTER TABLE tasks DROP COLUMN emptyVariableNames; PRAGMA user_version=1',
+    `ALTER TABLE tasks DROP COLUMN plan; ALTER TABLE tasks DROP COLUMN emptyVariableNames;
+     ALTER TABLE runtime DROP COLUMN timeZone; PRAGMA user_version=1`,
   )
   const change = db.db.prepare('UPDATE tasks SET schedule=?,nextAt=? WHERE id=?')
-  change.run(JSON.stringify(daily), at('09:15', 16), a.id)
+  change.run(JSON.stringify(daily), Date.parse('2026-12-16T09:15+08:00'), a.id)
+  change.run(JSON.stringify(daily), null, unscheduled.id)
   change.run(JSON.stringify({ ...daily, mode: 'manual' }), null, b.id)
   change.run(JSON.stringify({ ...daily, mode: 'cron' }), at('09:15', 16), c.id)
   const upgraded = new Store(db.dir)
@@ -462,6 +466,7 @@ test('从旧库迁移每日定时，保留原始配置并暂停无法等价转�
   assert.deepEqual(upgraded.task(a.id).schedule.points, [fixed(time)])
   assert.equal(upgraded.task(a.id).nextAt, at('09:15', 16))
   assert.deepEqual(planFor(upgraded, a.id), { [time]: at('09:15', 16) })
+  assert.equal(upgraded.task(unscheduled.id).nextAt, at('09:15'))
   assert.equal(upgraded.task(b.id).enabled, false)
   assert.equal(upgraded.task(c.id).nextAt, null)
   assert.equal(upgraded.task(c.id).enabled, false)
@@ -491,13 +496,20 @@ test('手动执行覆盖的触发点不会补签，暂停保留手动执行', (t
 })
 
 test('从 v2 升级保留旧凭据和调度，新增空变量可分次填写', (t) => {
+  t.mock.method(Date, 'now', () => at('06:00'))
   const { db, payload } = setup(t)
-  const saved = db.saveTask(payload)
-  db.db.exec('ALTER TABLE tasks DROP COLUMN emptyVariableNames; PRAGMA user_version=2')
+  const saved = db.saveTask({ ...payload, schedule: { points: [fixed('08:00')] } })
+  const original = Date.parse('2026-12-15T08:00+08:00')
+  db.db.prepare('UPDATE tasks SET nextAt=?,plan=?').run(original, JSON.stringify({ '08:00': original }))
+  db.db.exec(`ALTER TABLE tasks DROP COLUMN emptyVariableNames;
+              ALTER TABLE runtime DROP COLUMN timeZone; PRAGMA user_version=2`)
   const upgraded = new Store(db.dir)
   t.after(() => upgraded.db.close())
   assert.deepEqual(upgraded.task(saved.id), saved)
-  const updated = upgraded.saveTask({ ...payload, variables: { pin: '', cookie: '' } }, saved.id)
+  const updated = upgraded.saveTask(
+    { ...payload, schedule: saved.schedule, variables: { pin: '', cookie: '' } },
+    saved.id,
+  )
   assert.deepEqual(updated.emptyVariableNames, ['cookie'])
   assert.equal(updated.nextAt, saved.nextAt)
   assert.deepEqual(upgraded.input(upgraded.manual(saved.id)).variables, { ...payload.variables, cookie: '' })

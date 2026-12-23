@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react'
 import type { Run, Snapshot, Task, Template } from '@/lib/types'
-import { date, isAlert, isBusy, scheduleText } from './DashboardData'
+import { isAlert, isBusy, scheduleText } from './DashboardData'
+import { useTime } from './Time'
 import { EmptyArt, Status } from './Shell'
 import s from './Dashboard.module.css'
 
@@ -116,6 +117,7 @@ export function TaskTable({
   onCancel: (id: number) => void
 }) {
   const { templates, tasks } = snapshot
+  const { date, timeZone } = useTime()
   const {
     route: { filter, query },
     updateList,
@@ -163,7 +165,7 @@ export function TaskTable({
         </div>
         <div title={next?.name}>
           <AlarmClock />
-          <span>下次运行 · 北京时间</span>
+          <span>下次运行 · {timeZone}</span>
           <strong className={s.next}>{next?.nextAt ? date(next.nextAt) : '—'}</strong>
         </div>
       </div>
@@ -292,6 +294,8 @@ export function TemplateTable({
   snapshot: Snapshot
   onDelete: (template: Template) => void
 }) {
+  const { date, timeZone } = useTime()
+  const updatedLabel = '更新时间 · ' + timeZone
   const {
     route: { query },
     updateList,
@@ -329,7 +333,7 @@ export function TemplateTable({
                 <tr>
                   <th>模板 / 入口网址</th>
                   <th>关联任务</th>
-                  <th>更新时间</th>
+                  <th>{updatedLabel}</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -350,7 +354,7 @@ export function TemplateTable({
                         </div>
                       </td>
                       <td data-label="关联任务">{used} 个任务</td>
-                      <td data-label="更新时间">
+                      <td data-label={updatedLabel}>
                         <span className={s.inline}>
                           <Clock3 size={14} />
                           {date(t.updatedAt)}

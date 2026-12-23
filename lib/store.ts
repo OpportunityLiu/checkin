@@ -14,6 +14,7 @@ import {
   type Plan,
 } from './schedule'
 import { loadKey, seal, unseal } from './secrets'
+import { defaultTimeZone, moveWallTimeFrom, timeZone } from './timezone'
 
 const ACTIVE = "status IN ('queued','running')"
 const LEASE = 20_000
@@ -130,6 +131,7 @@ export class Store {
           }
         }
         this.upgradeSchema()
+        this.syncTimeZone()
         return key
       })
     } catch (error) {
@@ -140,8 +142,9 @@ export class Store {
 
   private upgradeSchema() {
     const version = this.row<{ user_version: number }>('PRAGMA user_version')!.user_version
-    if (version > 3) throw new Error('数据文件版本较新，请升级 Checkin')
-    if (version === 3) return
+    if (version > 4) throw new Error('数据文件版本较新，请升级 Checkin')
+    if (version === 4) return
+    this.db.exec(`ALTER TABLE runtime ADD COLUMN timeZone TEXT NOT NULL DEFAULT '${defaultTimeZone}'`)
     // Earlier versions rejected empty values, so every existing variable is filled.
     if (version === 1 || version === 2)
       this.db.exec("ALTER TABLE tasks ADD COLUMN emptyVariableNames TEXT NOT NULL DEFAULT '[]'")
@@ -149,12 +152,15 @@ export class Store {
       this.db.exec(`ALTER TABLE tasks ADD COLUMN plan TEXT NOT NULL DEFAULT '{}';
                     ALTER TABLE tasks ADD COLUMN previousSchedule TEXT;`)
       const now = Date.now()
+      // v1 has no plan. Convert only existing instants, then draw missing ones in the new zone.
+      const convert = timeZone === defaultTimeZone ? undefined : moveWallTimeFrom(defaultTimeZone)
       for (const row of this.rows<TaskRow>('SELECT ' + taskCols + ' FROM tasks')) {
         const { schedule, enabled, plan } = migrateSchedule(
           JSON.parse(row.schedule),
           !!row.enabled,
           row.nextAt,
           now,
+          convert,
         )
         this.write(
           'UPDATE tasks SET previousSchedule=schedule,schedule=?,enabled=?,plan=?,nextAt=?,updatedAt=? WHERE id=?',
@@ -174,9 +180,35 @@ export class Store {
           )
         }
       }
-      this.change()
+      this.write('UPDATE runtime SET timeZone=?,revision=revision+1 WHERE id=1', timeZone)
     }
-    this.db.exec('PRAGMA user_version=3')
+    this.db.exec('PRAGMA user_version=4')
+  }
+
+  private syncTimeZone() {
+    const runtime = this.readRuntime()
+    if (runtime.timeZone === timeZone) return
+    if (runtime.workerOnline) throw new Error('运行中的 Worker 使用其他时区，请统一 Web 与 Worker 的 TZ')
+
+    const convert = moveWallTimeFrom(runtime.timeZone)
+    const now = Date.now()
+    for (const row of this.rows<{ id: number; schedule: string; enabled: number; plan: string }>(
+      'SELECT id,schedule,enabled,plan FROM tasks',
+    )) {
+      const schedule: Schedule = JSON.parse(row.schedule)
+      const saved: Plan = JSON.parse(row.plan)
+      for (const key of Object.keys(saved)) saved[key] = convert(saved[key])
+      // Treat the zone change like resuming a paused schedule. An occurrence
+      // moved into the past must not trigger a catch-up run on startup.
+      const plan = planSchedule(schedule, now, { schedule, enabled: false, plan: saved })
+      this.write(
+        'UPDATE tasks SET plan=?,nextAt=? WHERE id=?',
+        JSON.stringify(plan),
+        row.enabled ? earliest(plan) : null,
+        row.id,
+      )
+    }
+    this.write('UPDATE runtime SET timeZone=?,revision=revision+1 WHERE id=1', timeZone)
   }
 
   private row<T>(sql: string, ...args: SQLInputValue[]) {
@@ -202,11 +234,19 @@ export class Store {
       throw e
     }
   }
-  runtime() {
-    const state = this.row<{ revision: number; heartbeat: number | null; worker: string | null }>(
-      'SELECT * FROM runtime',
-    )!
+  private readRuntime() {
+    const state = this.row<{
+      revision: number
+      heartbeat: number | null
+      worker: string | null
+      timeZone: string
+    }>('SELECT * FROM runtime')!
     return { ...state, workerOnline: !!state.heartbeat && Date.now() - state.heartbeat < LEASE }
+  }
+  runtime() {
+    const state = this.readRuntime()
+    if (state.timeZone !== timeZone) throw new AppError('请统一 Web 与 Worker 的 TZ 并重启服务', 503)
+    return state
   }
   snapshot(summary = false): Snapshot {
     const templates = this.rows<Template>('SELECT * FROM templates ORDER BY id DESC')
@@ -214,7 +254,8 @@ export class Store {
     const runs = this.rows<RunRow>(
       runSelect(summary) + ' WHERE id IN (SELECT MAX(id) FROM runs GROUP BY taskId) ORDER BY id DESC',
     ).map((row) => this.readRun(toRun(row), summary))
-    return { templates, tasks, runs, workerOnline: this.runtime().workerOnline }
+    const { workerOnline, timeZone } = this.runtime()
+    return { templates, tasks, runs, workerOnline, timeZone }
   }
   template(id: number) {
     const data = this.row<Template>('SELECT * FROM templates WHERE id=?', id)
@@ -318,6 +359,8 @@ export class Store {
     const item = validateTask(raw)
     const { templateId, name, enabled, schedule, screenshot, variables } = item
     return this.transaction(() => {
+      // A separately started Worker may have switched zones since this Web process started.
+      this.runtime()
       this.template(templateId)
       const old = id ? this.task(id) : null
       if (old) checkVersion(old.updatedAt, expected)

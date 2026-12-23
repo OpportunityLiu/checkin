@@ -51,6 +51,7 @@ export interface Run {
   cancelRequested: boolean
 }
 export interface Snapshot {
+  timeZone: string
   templates: Template[]
   tasks: Task[]
   runs: Run[]

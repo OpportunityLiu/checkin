@@ -1,10 +1,20 @@
 import { sampleSecond } from './distribution'
 import { blankSchedule, type Schedule, type SchedulePoint } from './types'
+import './timezone'
 
-const dayMs = 86_400_000
-const offset = 8 * 3_600_000
-export const localDate = (ts: number) => Math.floor((ts + offset) / dayMs)
-export const midnight = (day: number) => day * dayMs - offset
+// Count calendar dates from 1970-01-01. Elapsed time between consecutive
+// local midnights can be shorter or longer than 24 hours.
+export function localDate(ts: number) {
+  const date = new Date(ts)
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+}
+
+function wallTime(day: number, second: number) {
+  // Date uses the first occurrence in a fold and advances by the gap when
+  // the local time does not exist. Apply the offset at the chosen time.
+  return new Date(1970, 0, day + 1, 0, 0, second).getTime()
+}
+export const midnight = (day: number) => wallTime(day, 0)
 
 // One absolute timestamp per daily group. Triggers can occur in a different
 // order than their base times, so never use a single "last base time" cursor.
@@ -12,7 +22,7 @@ export type Plan = Record<string, number>
 export const earliest = (plan: Plan) => Math.min(...Object.values(plan))
 
 function draw(point: SchedulePoint, day: number) {
-  return midnight(day) + sampleSecond(point) * 1000
+  return wallTime(day, sampleSecond(point))
 }
 
 function upcoming(point: SchedulePoint, now: number) {
@@ -76,7 +86,13 @@ export function advancePlan(schedule: Schedule, plan: Plan, now: number): Plan {
 }
 
 type LegacySchedule = { mode: string; time: string; end: string; cron: string }
-export function migrateSchedule(old: LegacySchedule, enabled: boolean, nextAt: number | null, now: number) {
+export function migrateSchedule(
+  old: LegacySchedule,
+  enabled: boolean,
+  nextAt: number | null,
+  now: number,
+  convert?: (at: number) => number,
+) {
   // Only transfer rules with an exact daily equivalent. Preserve the original
   // JSON in SQLite so non-daily rules can be inspected before re-enabling.
   const daily = old.mode === 'daily'
@@ -84,6 +100,8 @@ export function migrateSchedule(old: LegacySchedule, enabled: boolean, nextAt: n
     ? { points: [{ time: old.time, sigma: 0, tau: 0, before: 0, after: 0 }] }
     : blankSchedule()
   const active = daily && enabled
-  const plan = active ? (nextAt == null ? planSchedule(schedule, now) : { [old.time]: nextAt }) : {}
+  const saved: Plan = {}
+  if (nextAt != null) saved[old.time] = convert ? convert(nextAt) : nextAt
+  const plan = active ? planSchedule(schedule, now, { schedule, enabled: !convert, plan: saved }) : {}
   return { schedule, enabled: active, plan }
 }

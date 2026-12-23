@@ -15,6 +15,9 @@
 .head strong {
   font-weight: 550;
 }
+.head small {
+  overflow-wrap: anywhere;
+}
 .head small,
 .editor p,
 .chart {
@@ -144,6 +147,13 @@
   .head,
   .head button {
     gap: 4px;
+  }
+  .head {
+    flex-wrap: wrap;
+  }
+  .head small {
+    order: 1;
+    flex-basis: 100%;
   }
   .axis {
     font-size: 11px;

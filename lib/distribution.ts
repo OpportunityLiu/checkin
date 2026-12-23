@@ -16,7 +16,7 @@ function initialValue(left: number, sigma: number, tau: number, bell: number) {
   return step * sum + ((step ** 2 - 1) * slope) / 6
 }
 
-/** Each weight corresponds to one second of the Beijing calendar day, starting at start. */
+/** Each weight corresponds to a wall-clock second of the local day, starting at start. */
 export function distribution(point: SchedulePoint): { start: number; weights: Float64Array } {
   const [hours, minutes] = point.time.split(':').map(Number)
   const base = (hours * 60 + minutes) * 60
