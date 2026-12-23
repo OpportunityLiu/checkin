@@ -10,7 +10,7 @@
 
 ## 使用镜像
 
-在安装了 Docker 和 Compose 的 Linux amd64 主机上，从仓库根目录执行以下命令。保留 [Compose 样例](deploy/compose.example.yml) 和 [seccomp 配置](deploy/chromium-seccomp.json) 在同一目录。
+支持 Linux **amd64** 和 **arm64**。两种架构使用同一个镜像标签，Docker 自动选择对应版本。在安装了 Docker 和 Compose 的主机上，从仓库根目录执行以下命令。保留 [Compose 样例](deploy/compose.example.yml) 和 [seccomp 配置](deploy/chromium-seccomp.json) 在同一目录。
 
 ```sh
 cd deploy
@@ -21,7 +21,7 @@ docker compose -f compose.example.yml ps
 
 打开 [本机控制台](http://127.0.0.1:8924)，确认执行器在线。默认只监听宿主机回环地址，使用命名卷 `checkin-data` 持久化 `/data`。需要改端口或接入反向代理时，在 `deploy/` 参考 [.env.example](deploy/.env.example) 创建 `.env` 并重新运行上面的 `up -d`。远程访问前请先配置[入口认证](#入口认证与存储)。
 
-[GitHub Actions](.github/workflows/image.yml) 在拉取请求和推送时构建镜像并执行离线浏览器测试。主分支 `main` 的最新提交通过测试后更新 `latest`。推送 Git 标签会发布同名镜像标签，保留前导 `v`，不会移动 `latest`。请使用符合 Docker 标签格式的名称，`latest` 保留给主分支。镜像包含来源仓库和提交 SHA 的 OCI 标签。
+[GitHub Actions](.github/workflows/image.yml) 在拉取请求和推送时，分别在 amd64 和 arm64 主机上构建镜像并执行离线浏览器测试。两个架构都通过后，才会为 `main` 的最新提交更新 `latest`。推送 Git 标签会发布同名镜像标签，保留前导 `v`，不会移动 `latest`。请使用符合 Docker 标签格式的名称，`latest` 保留给主分支。可用 `docker buildx imagetools inspect ghcr.io/opportunityliu/checkin:latest` 查看镜像支持的平台。
 
 已启动的容器不会因为远端标签变化自动重启。升级前等队列空闲并[停服备份](#运行与数据)。示例的 `pull_policy: always` 会在 `up -d` 时拉取镜像。固定版本可将 `ghcr.io/opportunityliu/checkin:latest` 的 `latest` 换成已发布的 Git 标签。已有部署请沿用原项目名和数据挂载。
 
@@ -36,14 +36,14 @@ docker compose -f compose.example.yml ps
 
 ## 从源码构建
 
-镜像使用 Node.js 24 和 pnpm 12.29.0。进入仓库根目录，在有 Docker 的 Linux 主机上构建并离线测试。
+镜像使用 Node.js 24 和 pnpm 12.29.0。进入仓库根目录，在有 Docker 的 Linux 主机上构建当前架构的镜像并离线测试。
 
 ```sh
 docker build -t checkin:local .
 ./scripts/test-container.sh
 ```
 
-镜像固定使用 CloakBrowser SDK `0.6.5`。Linux x64 版使用浏览器内核 `146.0.7680.177.5`，无需注册或配置浏览器密钥。构建时 SDK 下载并校验内核签名和哈希，内核随镜像安装在 `/opt/cloakbrowser`。运行时关闭自动更新，也不需要在首次执行时下载浏览器。
+镜像固定使用 CloakBrowser SDK `0.6.5`，amd64 内核版本为 `146.0.7680.177.5`，arm64 为 `146.0.7680.177.3`。两者均无需注册或配置浏览器密钥。构建时 SDK 下载并校验内核签名和哈希，内核随镜像安装在 `/opt/cloakbrowser`。运行时关闭自动更新，也不需要在首次执行时下载浏览器。
 
 `./scripts/test-container.sh` 在断网临时容器中使用镜像自带的 CloakBrowser、本地模拟站点和临时 SQLite 库，不发布端口。测试检查实际浏览器进程路径，验证手动和定时任务依次运行，并覆盖手动登录的键盘输入、断线重连、资料复用、取消、日志脱敏和 Monaco 保存。脚本可接收镜像名作为第一个参数。
 

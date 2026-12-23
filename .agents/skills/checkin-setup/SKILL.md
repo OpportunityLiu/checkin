@@ -9,7 +9,7 @@ description: 安装、升级和配置 OpportunityLiu/checkin 浏览器签到服�
 
 ## 新装
 
-1. 确认 Linux amd64、Docker 和 Compose 可用。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
+1. 确认 Docker 主机为 Linux amd64 或 arm64，并已安装 Compose。两种架构共用镜像标签，按主机架构自动拉取。固定旧标签时先用 `docker buildx imagetools inspect` 检查它是否包含目标平台。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
 2. 默认镜像为 `ghcr.io/opportunityliu/checkin:latest`，单实例，命名卷持久化到 `/data`。检查项目名 `checkin` 和本机端口 8924 是否冲突。要更改端口，在 `deploy/.env` 设 `CHECKIN_PORT`。按需参考 `deploy/.env.example`，保留已有配置。
 3. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
 

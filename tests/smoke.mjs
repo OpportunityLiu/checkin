@@ -19,9 +19,11 @@ const { origin, call } = proxy
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
 const bundled = binaryInfo()
+const linuxVersions = { x64: '146.0.7680.177.5', arm64: '146.0.7680.177.3' }
+assert.equal(bundled.platform, 'linux-' + process.arch)
+assert.equal(bundled.version, linuxVersions[process.arch], '浏览器版本与目标架构不匹配')
 assert.equal(bundled.installed, true, '镜像未包含浏览器')
 assert.equal(bundled.tier, 'free')
-if (process.arch === 'x64') assert.equal(bundled.version, '146.0.7680.177.5')
 // Count actual Chromium browser parents for our temporary profiles, ignoring
 // renderers, zygotes and utilities (all have a --type argument).
 function activeBrowsers() {
