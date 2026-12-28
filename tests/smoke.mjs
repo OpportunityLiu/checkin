@@ -17,7 +17,8 @@ const tmp = mkdtempSync(join(tmpdir(), 'checkin-smoke-'))
 const proxy = await startTestProxy()
 const { origin, call } = proxy
 // Only the temporary service gets this zone. The dashboard browser keeps the image default.
-const timeZone = 'America/Los_Angeles'
+// Avoid starting a real-time retry test in the last few minutes of a day.
+const timeZone = [6, 7].includes(new Date().getUTCHours()) ? 'America/New_York' : 'America/Los_Angeles'
 const logStamp = new Intl.DateTimeFormat('sv-SE', {
   timeZone,
   dateStyle: 'short',
@@ -235,6 +236,66 @@ async function verifyNavigation(page, click, first) {
   await page.goForward()
   await selected()
   console.log('PASS: selected run reload, draft protection, history back/forward and list filters')
+}
+
+async function verifyRetry(page, add, click) {
+  const template = await call('templates', {
+    name: '重试测试',
+    url: 'http://127.0.0.1:' + fixture.address().port + '/',
+    script: `await page.waitForSelector('#checkin')
+             return { status: 'failed', message: '模拟失败' }`,
+  })
+  const task = await add('重试测试', true, template.id)
+  const db = new DatabaseSync(join(tmp, 'checkin.db'))
+  try {
+    const now = Date.now()
+    db.prepare('UPDATE tasks SET plan=?,nextAt=? WHERE id=?').run(
+      JSON.stringify({ [morning.time]: now }),
+      now,
+      task.id,
+    )
+    const state = async () => (await call('state?summary=1')).tasks.find((t) => t.id === task.id)
+    await waitFor(async () => (await state()).retry?.attempt === 1)
+    const waiting = await state()
+    const first = await call('runs/' + waiting.retry.runId)
+    assert.equal(first.trigger, 'schedule')
+    assert.equal(first.retryAt, first.endedAt + 60_000)
+    await checkLifecycle(first, 'failed')
+    const notice = '已安排第 1 次自动重试 · ' + logStamp(first.retryAt)
+    assert.ok(first.logs.some((l) => l.message === notice))
+    assert.ok(runLines(first, 'stdout').some((l) => l.includes(notice)))
+    await page.goto(origin, { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('a[title="重试测试"]')
+    const row = await page.$eval('a[title="重试测试"]', (el) => el.closest('tr').textContent)
+    assert.ok(row.includes('第 1 次重试 ' + uiDate(first.retryAt)))
+
+    // Fast-forward just the waiting retry in the disposable database.
+    db.prepare('UPDATE runs SET retryAt=? WHERE id=?').run(Date.now(), first.id)
+    await waitFor(async () => (await state()).retry?.attempt === 2)
+    const second = await call('runs/' + (await state()).retry.runId)
+    await checkLifecycle(second, 'failed')
+    assert.equal(second.trigger, 'retry')
+    assert.equal(second.retryOf, first.id)
+    assert.equal(second.retryAt, second.endedAt + 120_000)
+    assert.ok(runLines(second, 'stdout').some((l) => l.includes('来源 #' + first.id)))
+    await click('a[title="重试测试"]')
+    await page.waitForFunction(
+      (at) => document.querySelector('dialog[open]')?.textContent.includes('第 2 次自动重试 ' + at),
+      {},
+      uiDate(second.retryAt),
+    )
+    await click('button[title="查看上一次失败的运行记录"]')
+    await page.waitForSelector('dialog[open] a[href="/api/runs/' + first.id + '/logs"]')
+    await click('dialog[open] ::-p-text(取消重试)')
+    await waitFor(async () => (await state()).retry === null)
+    const cancelled = await call('runs/' + second.id)
+    assert.equal(cancelled.status, 'failed')
+    assert.ok(cancelled.logs.some((l) => l.message.includes('用户已取消')))
+    assert.equal((await state()).nextAt, waiting.nextAt)
+    console.log('PASS: scheduled failure, browser retry, dashboard, source logs and retry cancellation')
+  } finally {
+    db.close()
+  }
 }
 
 async function verifyConsole(add, first, templateId) {
@@ -505,6 +566,7 @@ async function verifyConsole(add, first, templateId) {
     await click('dialog[open] button[aria-label="关闭"]')
     await page.waitForSelector('dialog[open]', { hidden: true })
     await verifyNavigation(page, click, first)
+    await verifyRetry(page, add, click)
   } finally {
     await browser.close()
   }

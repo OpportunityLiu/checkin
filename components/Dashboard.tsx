@@ -97,6 +97,12 @@ export function RunButton({
   )
 }
 
+function nextRun({ name, enabled, nextAt, retry }: Task) {
+  if (!enabled) return null
+  if (retry && (nextAt == null || retry.at < nextAt)) return { name, at: retry.at, retry }
+  return nextAt == null ? null : { name, at: nextAt, retry: null }
+}
+
 export function TaskTable({
   snapshot,
   latest,
@@ -132,7 +138,10 @@ export function TaskTable({
         (filter === 'alert' ? isAlert(latest.get(t.id)) : t.enabled === (filter === 'active'))) &&
       [t.name, names.get(t.templateId)].some((name) => name?.toLowerCase().includes(needle)),
   )
-  const next = tasks.filter((t) => t.enabled && t.nextAt).sort((a, b) => a.nextAt! - b.nextAt!)[0]
+  const next = tasks
+    .map(nextRun)
+    .filter((n) => n !== null)
+    .sort((a, b) => a.at - b.at)[0]
   const alerts = tasks.filter((t) => isAlert(latest.get(t.id))).length
   const active = tasks.filter((t) => isBusy(latest.get(t.id))).length
 
@@ -165,8 +174,11 @@ export function TaskTable({
         </div>
         <div title={next?.name}>
           <AlarmClock />
-          <span>下次运行 · {timeZone}</span>
-          <strong className={s.next}>{next?.nextAt ? date(next.nextAt) : '—'}</strong>
+          <span>
+            下次运行 · {next?.retry && '重试 · '}
+            {timeZone}
+          </span>
+          <strong className={s.next}>{next ? date(next.at) : '—'}</strong>
         </div>
       </div>
       {!tasks.length ? (
@@ -202,6 +214,7 @@ export function TaskTable({
               <tbody>
                 {visible.map((task) => {
                   const run = latest.get(task.id)
+                  const upcoming = nextRun(task)
                   return (
                     <tr key={task.id}>
                       <td>
@@ -214,7 +227,12 @@ export function TaskTable({
                         <span title={'基准时间 ' + task.schedule.points.map((p) => p.time).join('、')}>
                           {scheduleText(task.schedule)}
                         </span>
-                        {task.enabled && task.nextAt != null && <small>下次 {date(task.nextAt)}</small>}
+                        {upcoming && (
+                          <small className={s.upcoming}>
+                            {upcoming.retry ? `第 ${upcoming.retry.attempt} 次重试` : '下次'}{' '}
+                            <span>{date(upcoming.at)}</span>
+                          </small>
+                        )}
                       </td>
                       <td data-label="最近运行">
                         <Status run={run} />

@@ -4,6 +4,7 @@ import { rmSync } from 'node:fs'
 import { desktopSocket, pasteSocket } from '../lib/desktop'
 import { fileURLToPath } from 'node:url'
 import type { Store } from '../lib/store'
+import { retryNotice } from '../lib/schedule'
 import type { Run } from '../lib/types'
 import type { Result } from './browser'
 import { runLogger, type Level } from './logging'
@@ -25,6 +26,11 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
 export async function executeRun(store: Store, run: Run, signal: AbortSignal, timeoutMs = 120000) {
   const output = runLogger(run, store.task(run.taskId).name)
   output('INFO', 'START')
+  if (run.trigger === 'retry') {
+    const source = `第 ${run.retryAttempt} 次自动重试 · 来源 #${run.retryOf}`
+    output('INFO', source)
+    store.log(run.id, source)
+  }
   const socket = run.trigger === 'login' ? desktopSocket(store.dir, run.id) : undefined
   let result: Result
   try {
@@ -128,6 +134,7 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
   store.finish(run.id, result.status, result.message)
   // Cancellation can win the race with the child reporting success.
   const final = store.runHeader(run.id)
+  if (final.retryAt != null) output('INFO', retryNotice(final.retryAttempt + 1, final.retryAt))
   const duration = (final.endedAt ?? Date.now()) - (final.startedAt ?? final.createdAt)
   const level =
     final.status === 'failed'

@@ -27,6 +27,7 @@
 .footer,
 .dialogHeader,
 .historyTools,
+.retryNotice,
 .logHeader,
 .summaryTop,
 .template,
@@ -467,6 +468,12 @@
   font-size: 12px;
   margin-top: 4px;
 }
+.table .upcoming {
+  white-space: normal;
+}
+.upcoming span {
+  white-space: nowrap;
+}
 .name {
   color: var(--fg);
   font-size: 14px;
@@ -798,6 +805,16 @@
   min-height: 34px;
   font-size: 13px;
   padding: 5px 12px;
+}
+.retryNotice {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 13px;
 }
 .summary {
   width: 100%;

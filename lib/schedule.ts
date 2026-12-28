@@ -1,6 +1,6 @@
 import { sampleSecond } from './distribution'
 import { blankSchedule, type Schedule, type SchedulePoint } from './types'
-import './timezone'
+import { logClock } from './timezone'
 
 // Count calendar dates from 1970-01-01. Elapsed time between consecutive
 // local midnights can be shorter or longer than 24 hours.
@@ -15,6 +15,18 @@ function wallTime(day: number, second: number) {
   return new Date(1970, 0, day + 1, 0, 0, second).getTime()
 }
 export const midnight = (day: number) => wallTime(day, 0)
+
+// Delays are elapsed minutes, even across a daylight-saving transition.
+// A regular occurrence at or before the retry takes precedence.
+export function nextRetryAt(createdAt: number, endedAt: number, attempt: number, nextAt: number | null) {
+  const at = endedAt + Math.min(60, 2 ** attempt) * 60_000
+  if (nextAt == null || nextAt <= at || localDate(at) !== localDate(createdAt)) return null
+  return at
+}
+
+export function retryNotice(attempt: number, at: number) {
+  return `已安排第 ${attempt} 次自动重试 · ${logClock.format(at)}`
+}
 
 // One absolute timestamp per daily group. Triggers can occur in a different
 // order than their base times, so never use a single "last base time" cursor.

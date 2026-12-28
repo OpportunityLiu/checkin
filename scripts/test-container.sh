@@ -13,7 +13,7 @@ run_checkin_test() {
 }
 # Mount only the files used by each suite. Local site fixtures stay on the host.
 set --
-for file in tests/*.test.ts examples/basic.js; do
+for file in tests/*.test.ts tests/schema.ts examples/basic.js; do
   set -- "$@" --mount "type=bind,source=$PWD/$file,target=/app/$file,readonly"
 done
 run_checkin_test "$@" -e CHECKIN_BROWSER_TEST=1 "$image" \

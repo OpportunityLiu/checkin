@@ -8,6 +8,13 @@ import { useNavigation } from './Navigation'
 import { RunButton } from './Dashboard'
 import s from './Dashboard.module.css'
 
+function triggerLabel(run: Run) {
+  if (run.trigger === 'retry') return `第 ${run.retryAttempt} 次自动重试`
+  if (run.trigger === 'login') return '手动登录'
+  if (run.trigger === 'manual') return '手动运行'
+  return '定时运行'
+}
+
 // Other tasks may be emitting events while the user reads a long log.
 const LogOutput = memo(function LogOutput({ run }: { run: Run }) {
   const { clock } = useTime()
@@ -26,6 +33,7 @@ const LogOutput = memo(function LogOutput({ run }: { run: Run }) {
 
 function RunDetails({ summary }: { summary: Run }) {
   const { clock } = useTime()
+  const { replace } = useNavigation()
   const { id, status, logVersion } = summary
   const [detail, setDetail] = useState<Run>()
   const [loadError, setLoadError] = useState('')
@@ -71,6 +79,15 @@ function RunDetails({ summary }: { summary: Run }) {
       <div className={s.summary} aria-live="polite">
         <div className={s.summaryTop}>
           <Status run={run} />
+          {run.trigger === 'retry' && run.retryOf != null && (
+            <button
+              className={s.link}
+              title="查看上一次失败的运行记录"
+              onClick={() => replace(`tasks/${run.taskId}/history/${run.retryOf}`)}
+            >
+              来源 #{run.retryOf}
+            </button>
+          )}
           {run.startedAt && <span>{clock(run.startedAt)} 开始</span>}
           {run.endedAt && <span>{elapsed(run)}</span>}
         </div>
@@ -134,7 +151,8 @@ export default function TaskHistory({
   const [history, setHistory] = useState<Run[]>()
   const [loadError, setLoadError] = useState('')
   const { replace, navigate } = useNavigation()
-  const [retry, setRetry] = useState(0)
+  const [reload, setReload] = useState(0)
+  const retry = task.enabled ? task.retry : null
   const id = latest?.id
 
   useEffect(() => {
@@ -152,7 +170,7 @@ export default function TaskHistory({
     return () => {
       disposed = true
     }
-  }, [task.id, id, retry])
+  }, [task.id, id, retry?.runId, reload])
 
   const records = (history ?? []).filter((r) => r.taskId === task.id && r.id !== id)
   if (latest) records.push(latest)
@@ -170,11 +188,21 @@ export default function TaskHistory({
           </button>
           <RunButton run={latest} waiting={waiting} onRun={onRun} onCancel={onCancel} />
         </div>
+        {retry && (
+          <div className={s.retryNotice}>
+            <span>
+              #{retry.runId} 失败 · 第 {retry.attempt} 次自动重试 {date(retry.at)}
+            </span>
+            <button className={s.link} disabled={waiting} onClick={() => onCancel(retry.runId)}>
+              取消重试
+            </button>
+          </div>
+        )}
         {error && <ErrorNote>{error}</ErrorNote>}
         {loadError && (
           <ErrorNote>
             {loadError}
-            <button className={s.link} onClick={() => setRetry((r) => r + 1)}>
+            <button className={s.link} onClick={() => setReload((r) => r + 1)}>
               重试
             </button>
           </ErrorNote>
@@ -200,8 +228,7 @@ export default function TaskHistory({
             >
               {records.map((r) => (
                 <option key={r.id} value={r.id}>
-                  #{r.id}　{date(r.createdAt)}　
-                  {r.trigger === 'login' ? '手动登录' : r.trigger === 'manual' ? '手动运行' : '定时运行'}
+                  #{r.id}　{triggerLabel(r)}　{date(r.createdAt)}
                 </option>
               ))}
             </select>

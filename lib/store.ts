@@ -10,7 +10,9 @@ import {
   localDate,
   midnight,
   migrateSchedule,
+  nextRetryAt,
   planSchedule,
+  retryNotice,
   type Plan,
 } from './schedule'
 import { loadKey, seal, unseal } from './secrets'
@@ -69,15 +71,16 @@ const schema = `
     BEGIN UPDATE runtime SET revision=revision+1 WHERE id=1; END;
 `
 
-type TaskRow = Omit<Task, 'variableNames' | 'emptyVariableNames' | 'schedule'> & {
+type TaskRow = Omit<Task, 'variableNames' | 'emptyVariableNames' | 'schedule' | 'retry'> & {
   variableNames: string
   emptyVariableNames: string
   schedule: string
+  retry: string | null
 }
 // Dashboard summaries need neither the log contents nor long result messages.
 // Interactive login has its own short status message in the login dialog.
 const summaryFields = `runs.id, taskId, status, "trigger", createdAt, startedAt, endedAt,
-  screenshot, cancelRequested, '[]' AS logs,
+  screenshot, cancelRequested, retryOf, retryAttempt, retryAt, '[]' AS logs,
   CASE WHEN "trigger"='login' THEN message ELSE '' END AS message`
 function runSelect(summary: boolean) {
   return `SELECT ${summary ? summaryFields : 'runs.*'},
@@ -95,6 +98,7 @@ function toTask(t: TaskRow): Task {
     enabled: !!t.enabled,
     screenshot: !!t.screenshot,
     schedule: JSON.parse(t.schedule),
+    retry: t.retry ? JSON.parse(t.retry) : null,
     variableNames: JSON.parse(t.variableNames),
     emptyVariableNames: JSON.parse(t.emptyVariableNames),
   }
@@ -108,8 +112,9 @@ function toRun({ loginReady, ...r }: RunRow): Run {
     logs: JSON.parse(r.logs),
   }
 }
-const taskCols =
-  'id,templateId,name,enabled,schedule,screenshot,updatedAt,nextAt,variableNames,emptyVariableNames'
+const taskCols = `id,templateId,name,enabled,schedule,screenshot,updatedAt,nextAt,variableNames,emptyVariableNames,
+  (SELECT json_object('at',retryAt,'attempt',retryAttempt+1,'runId',id)
+   FROM runs WHERE taskId=tasks.id AND retryAt IS NOT NULL) AS retry`
 
 export class Store {
   readonly db: DatabaseSync
@@ -142,9 +147,18 @@ export class Store {
 
   private upgradeSchema() {
     const version = this.row<{ user_version: number }>('PRAGMA user_version')!.user_version
-    if (version > 4) throw new Error('数据文件版本较新，请升级 Checkin')
-    if (version === 4) return
-    this.db.exec(`ALTER TABLE runtime ADD COLUMN timeZone TEXT NOT NULL DEFAULT '${defaultTimeZone}'`)
+    if (version > 5) throw new Error('数据文件版本较新，请升级 Checkin')
+    if (version === 5) return
+    // Only new failures create pending retries. Never replay pre-upgrade history.
+    this.db.exec(`
+      ALTER TABLE runs ADD COLUMN retryOf INTEGER REFERENCES runs(id) ON DELETE SET NULL;
+      ALTER TABLE runs ADD COLUMN retryAttempt INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE runs ADD COLUMN retryAt INTEGER;
+      CREATE UNIQUE INDEX pending_retry ON runs(taskId) WHERE retryAt IS NOT NULL;
+      CREATE INDEX retry_source ON runs(retryOf) WHERE retryOf IS NOT NULL;
+    `)
+    if (version < 4)
+      this.db.exec(`ALTER TABLE runtime ADD COLUMN timeZone TEXT NOT NULL DEFAULT '${defaultTimeZone}'`)
     // Earlier versions rejected empty values, so every existing variable is filled.
     if (version === 1 || version === 2)
       this.db.exec("ALTER TABLE tasks ADD COLUMN emptyVariableNames TEXT NOT NULL DEFAULT '[]'")
@@ -182,7 +196,7 @@ export class Store {
       }
       this.write('UPDATE runtime SET timeZone=?,revision=revision+1 WHERE id=1', timeZone)
     }
-    this.db.exec('PRAGMA user_version=4')
+    this.db.exec('PRAGMA user_version=5')
   }
 
   private syncTimeZone() {
@@ -208,6 +222,15 @@ export class Store {
         row.id,
       )
     }
+    // Keep elapsed retry times only if both ends are still today and the
+    // new regular schedule has not taken priority.
+    const today = localDate(now)
+    this.write(
+      `UPDATE runs SET retryAt=NULL WHERE retryAt IS NOT NULL AND
+        (createdAt<? OR retryAt>=? OR retryAt>=(SELECT nextAt FROM tasks WHERE id=runs.taskId))`,
+      midnight(today),
+      midnight(today + 1),
+    )
     this.write('UPDATE runtime SET timeZone=?,revision=revision+1 WHERE id=1', timeZone)
   }
 
@@ -375,6 +398,9 @@ export class Store {
       const serialized = JSON.stringify(schedule)
       if (old) {
         this.idle(old.id)
+        if (old.retry && (next == null || next <= old.retry.at)) {
+          this.stopRetry(old.retry.runId, enabled ? '下一次定时将优先执行' : '调度已暂停')
+        }
         const existing = this.variables(old.id)
         for (const k of Object.keys(variables))
           if (!variables[k] && Object.hasOwn(existing, k)) variables[k] = existing[k]
@@ -433,12 +459,30 @@ export class Store {
     rmSync(this.profile(id), { recursive: true, force: true })
     for (const i of images) rmSync(this.artifact(i.id), { force: true })
   }
-  private queue(taskId: number, trigger: Run['trigger'], ts: number) {
+  private stopRetry(runId: number, reason: string) {
+    const changed = this.write('UPDATE runs SET retryAt=NULL WHERE id=? AND retryAt IS NOT NULL', runId)
+    if (changed.changes)
+      this.write(
+        'INSERT INTO run_logs(runId,at,message) VALUES(?,?,?)',
+        runId,
+        Date.now(),
+        '取消重试 · ' + reason,
+      )
+  }
+  private queue(
+    taskId: number,
+    trigger: Run['trigger'],
+    ts: number,
+    retry?: { id: number; retryAttempt: number },
+  ) {
     const result = this.write(
-      'INSERT OR IGNORE INTO runs(taskId,status,"trigger",createdAt) VALUES(?,\'queued\',?,?)',
+      `INSERT OR IGNORE INTO runs(taskId,status,"trigger",createdAt,retryOf,retryAttempt)
+       VALUES(?,'queued',?,?,?,?)`,
       taskId,
       trigger,
       ts,
+      retry?.id ?? null,
+      retry ? retry.retryAttempt + 1 : 0,
     )
     if (!result.changes) return null
     this.change()
@@ -446,8 +490,9 @@ export class Store {
   }
   manual(taskId: number) {
     return this.transaction(() => {
-      this.task(taskId)
+      const task = this.task(taskId)
       this.idle(taskId)
+      if (task.retry) this.stopRetry(task.retry.runId, '已改为手动运行')
       return this.queue(taskId, 'manual', Date.now())!
     })
   }
@@ -503,6 +548,7 @@ export class Store {
           id,
         )
       } else if (run.status === 'running') this.write('UPDATE runs SET cancelRequested=1 WHERE id=?', id)
+      else if (run.status === 'failed' && run.retryAt != null) this.stopRetry(id, '用户已取消')
       else throw new AppError('任务已结束', 409)
       this.change()
       return this.runHeader(id)
@@ -527,32 +573,68 @@ export class Store {
     if (!this.write('UPDATE runtime SET heartbeat=? WHERE worker=?', Date.now(), owner).changes)
       throw new Error('Worker 租约失效')
   }
+  private expireQueued(now: number, startOfDay: number) {
+    const expired = this.write(
+      `UPDATE runs SET status='cancelled',endedAt=?,message='已跳过跨日的定时任务'
+       WHERE status='queued' AND trigger IN ('schedule','retry') AND createdAt<?`,
+      now,
+      startOfDay,
+    )
+    if (expired.changes) this.change()
+  }
   scheduleDue(now = Date.now()) {
     this.transaction(() => {
+      const today = localDate(now)
+      const startOfDay = midnight(today)
+      this.expireQueued(now, startOfDay)
+      const expired = this.write(
+        'UPDATE runs SET retryAt=NULL WHERE retryAt IS NOT NULL AND createdAt<?',
+        startOfDay,
+      )
+      if (expired.changes) this.change()
       const due = this.rows<{ id: number; nextAt: number; schedule: string; plan: string }>(
         'SELECT id,nextAt,schedule,plan FROM tasks WHERE enabled=1 AND nextAt<=? ORDER BY nextAt,id',
         now,
       )
       for (const t of due) {
         const s: Schedule = JSON.parse(t.schedule)
-        if (localDate(t.nextAt) === localDate(now)) {
+        if (localDate(t.nextAt) === today) {
+          // Wait for an overlapping retry to finish. A failed retry yields
+          // to the new regular group, even if it ended between worker ticks.
           const covered = this.row(
-            `SELECT id FROM runs WHERE taskId=? AND "trigger"='manual' AND createdAt<=?
-               AND (endedAt IS NULL OR endedAt>=?) LIMIT 1`,
+            `SELECT id FROM runs WHERE taskId=? AND createdAt<=? AND (endedAt IS NULL OR endedAt>=?)
+               AND ("trigger"='manual' OR ("trigger"='retry' AND createdAt>=?
+                    AND endedAt IS NOT NULL AND status!='failed')) LIMIT 1`,
             t.id,
             t.nextAt,
             t.nextAt,
+            startOfDay,
           )
           if (!covered) {
             // Keep the second occurrence pending while this task's first one
             // waits in the shared queue or owns the browser.
             if (this.row('SELECT id FROM runs WHERE taskId=? AND ' + ACTIVE, t.id)) continue
             this.queue(t.id, 'schedule', now)
+            // On a late wake-up a regular occurrence and a retry may both be due.
+            this.write('UPDATE runs SET retryAt=NULL WHERE taskId=? AND retryAt IS NOT NULL', t.id)
           }
         }
         const plan = advancePlan(s, JSON.parse(t.plan), now)
         this.write('UPDATE tasks SET nextAt=?, plan=? WHERE id=?', earliest(plan), JSON.stringify(plan), t.id)
         this.change()
+      }
+      // A pending retry lives on the failed run until it can enter the normal
+      // FIFO. Waiting holds neither the browser nor the per-task active slot.
+      const retries = this.rows<{ id: number; taskId: number; retryAttempt: number }>(
+        `SELECT runs.id,taskId,retryAttempt FROM runs JOIN tasks ON tasks.id=runs.taskId
+         WHERE retryAt<=? AND tasks.enabled=1
+           AND NOT EXISTS (SELECT 1 FROM runs busy WHERE busy.taskId=tasks.id AND ${ACTIVE})
+         ORDER BY retryAt,runs.id`,
+        now,
+      )
+      for (const retry of retries) {
+        if (this.queue(retry.taskId, 'retry', now, retry))
+          this.write('UPDATE runs SET retryAt=NULL WHERE id=?', retry.id)
       }
     })
   }
@@ -567,13 +649,7 @@ export class Store {
       )
       if (staleLogins.changes) this.change()
       if (this.row("SELECT id FROM runs WHERE status='running'")) return
-      const startOfDay = midnight(localDate(now))
-      const expired = this.write(
-        "UPDATE runs SET status='cancelled',endedAt=?,message='已跳过跨日的定时任务' WHERE status='queued' AND trigger='schedule' AND createdAt<?",
-        now,
-        startOfDay,
-      )
-      if (expired.changes) this.change()
+      this.expireQueued(now, midnight(localDate(now)))
       const item = this.row<{ id: number }>("SELECT id FROM runs WHERE status='queued' ORDER BY id LIMIT 1")
       if (!item) return
       this.write("UPDATE runs SET status='running',startedAt=? WHERE id=?", Date.now(), item.id)
@@ -634,12 +710,19 @@ export class Store {
         status = 'cancelled'
         message = run.trigger === 'login' ? '已停止手动登录' : '已停止执行，请确认站点是否已完成操作'
       }
+      const now = Date.now()
+      const retryAt =
+        status === 'failed' && (run.trigger === 'schedule' || run.trigger === 'retry')
+          ? nextRetryAt(run.createdAt, now, run.retryAttempt, this.task(run.taskId).nextAt)
+          : null
+      if (retryAt != null) this.log(id, retryNotice(run.retryAttempt + 1, retryAt))
       this.write(
-        'UPDATE runs SET status=?,message=?,endedAt=?,screenshot=? WHERE id=?',
+        'UPDATE runs SET status=?,message=?,endedAt=?,screenshot=?,retryAt=? WHERE id=?',
         status,
         message,
-        Date.now(),
+        now,
         +(run.trigger !== 'login' && existsSync(this.artifact(id))),
+        retryAt,
         id,
       )
       this.change()

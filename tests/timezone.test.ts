@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { blankSchedule } from '../lib/types'
+import { v3 } from './schema'
 
 // Each test file runs in its own Node process. Set TZ before loading server code.
 process.env.TZ = 'America/New_York'
@@ -89,7 +90,7 @@ test('旧库更换时区后保留已抽取的日期和时分秒、暂停开关�
   db.db
     .prepare('UPDATE tasks SET plan=?, nextAt=CASE WHEN enabled THEN ? END')
     .run(JSON.stringify(old), old['20:00'])
-  db.db.exec('ALTER TABLE runtime DROP COLUMN timeZone; PRAGMA user_version=3')
+  db.db.exec(v3)
   db.db.close()
 
   const expected = { '08:00': Date.parse('2026-12-16T13:15:23Z'), '20:00': Date.parse('2026-12-16T01:00Z') }

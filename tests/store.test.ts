@@ -7,6 +7,7 @@ import { blankSchedule, type SchedulePoint } from '../lib/types'
 import { Store } from '../lib/store'
 import { validateTask, validateTemplate } from '../lib/validation'
 import { handle } from '../lib/api'
+import { v1, v2 } from './schema'
 
 const fixed = (time: string): SchedulePoint => ({ time, sigma: 0, tau: 0, before: 0, after: 0 })
 const at = (time: string, day = 15) => Date.parse('2026-12-' + day + 'T' + time)
@@ -452,10 +453,7 @@ test('从旧库迁移每日定时，保留原始配置并暂停无法等价转�
   db.db
     .prepare(`INSERT INTO runs(taskId,status,"trigger",createdAt) VALUES(?,'queued','schedule',?)`)
     .run(c.id, Date.now())
-  db.db.exec(
-    `ALTER TABLE tasks DROP COLUMN plan; ALTER TABLE tasks DROP COLUMN emptyVariableNames;
-     ALTER TABLE runtime DROP COLUMN timeZone; PRAGMA user_version=1`,
-  )
+  db.db.exec(v1)
   const change = db.db.prepare('UPDATE tasks SET schedule=?,nextAt=? WHERE id=?')
   change.run(JSON.stringify(daily), Date.parse('2026-12-16T09:15+08:00'), a.id)
   change.run(JSON.stringify(daily), null, unscheduled.id)
@@ -501,8 +499,7 @@ test('从 v2 升级保留旧凭据和调度，新增空变量可分次填写', (
   const saved = db.saveTask({ ...payload, schedule: { points: [fixed('08:00')] } })
   const original = Date.parse('2026-12-15T08:00+08:00')
   db.db.prepare('UPDATE tasks SET nextAt=?,plan=?').run(original, JSON.stringify({ '08:00': original }))
-  db.db.exec(`ALTER TABLE tasks DROP COLUMN emptyVariableNames;
-              ALTER TABLE runtime DROP COLUMN timeZone; PRAGMA user_version=2`)
+  db.db.exec(v2)
   const upgraded = new Store(db.dir)
   t.after(() => upgraded.db.close())
   assert.deepEqual(upgraded.task(saved.id), saved)

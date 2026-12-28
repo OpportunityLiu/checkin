@@ -30,6 +30,7 @@ export interface Task extends Omit<TaskInput, 'variables'> {
   variableNames: string[]
   emptyVariableNames: string[]
   nextAt: number | null
+  retry: { at: number; attempt: number; runId: number } | null
   updatedAt: number
 }
 export type Outcome =
@@ -39,7 +40,10 @@ export interface Run {
   id: number
   taskId: number
   status: RunState
-  trigger: 'manual' | 'schedule' | 'login'
+  trigger: 'manual' | 'schedule' | 'login' | 'retry'
+  retryOf: number | null
+  retryAttempt: number
+  retryAt: number | null
   loginReady?: boolean
   logVersion?: number
   createdAt: number
