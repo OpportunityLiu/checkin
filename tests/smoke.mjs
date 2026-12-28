@@ -37,21 +37,24 @@ assert.equal(bundled.platform, 'linux-' + process.arch)
 assert.equal(bundled.version, linuxVersions[process.arch], '浏览器版本与目标架构不匹配')
 assert.equal(bundled.installed, true, '镜像未包含浏览器')
 assert.equal(bundled.tier, 'free')
-// Count actual Chromium browser parents for our temporary profiles, ignoring
-// renderers, zygotes and utilities (all have a --type argument).
+// A fork briefly inherits the browser's entire command line before exec
+// adds --type. Count independent roots, not those transient child processes.
 function activeBrowsers() {
-  return readdirSync('/proc').filter((pid) => {
-    if (!/^\d+$/.test(pid)) return false
+  const candidates = new Map()
+  for (const pid of readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
     try {
       const args = readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0')
-      return (
-        args.some((arg) => arg.startsWith('--user-data-dir=' + tmp + '/profiles/')) &&
-        !args.some((arg) => arg.startsWith('--type='))
-      )
+      if (!args.some((arg) => arg.startsWith('--user-data-dir=' + tmp + '/profiles/'))) continue
+      if (args.some((arg) => arg.startsWith('--type='))) continue
+      const status = readFileSync('/proc/' + pid + '/status', 'utf8')
+      const parent = /^PPid:\s+(\d+)/m.exec(status)?.[1]
+      candidates.set(pid, { pid, parent, executable: args[0] })
     } catch {
-      return false // process exited
+      // Process exited during the snapshot.
     }
-  })
+  }
+  return [...candidates.values()].filter(({ parent }) => !candidates.has(parent))
 }
 const fixture = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -814,10 +817,8 @@ try {
   await waitFor(async () => {
     snapshot = await call('state')
     const browsers = activeBrowsers()
-    assert.ok(browsers.length <= 1, '手动与定时任务同时占用了浏览器')
-    for (const pid of browsers) {
-      if (observed.has(pid)) continue
-      const executable = readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0')[0]
+    assert.ok(browsers.length <= 1, '手动与定时任务同时占用了浏览器 ' + JSON.stringify(browsers))
+    for (const { pid, executable } of browsers) {
       assert.equal(executable, bundled.binaryPath)
       observed.add(pid)
     }
