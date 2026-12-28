@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Run, RunState, Schedule, Snapshot, Task, TaskInput } from '@/lib/types'
 
-export async function request<T>(path: string, method = 'GET', data?: unknown, version?: number): Promise<T> {
+export async function request<T>(
+  path: string,
+  method = 'GET',
+  data?: unknown,
+  version?: number,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch('/api/' + path, {
     method,
+    signal,
     cache: 'no-store',
     headers: {
       ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),

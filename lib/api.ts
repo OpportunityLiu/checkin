@@ -162,6 +162,11 @@ export async function handle(req: Request, path: string[], override?: Store) {
     }
     if (area === 'tasks' && method === 'POST' && action === 'run') return json(store.manual(id), 202)
     if (area === 'tasks' && method === 'POST' && action === 'login') return json(store.login(id), 202)
+    if (area === 'tasks' && method === 'POST' && action === 'review') {
+      const body = await data(req)
+      store.review(id, body?.runIds)
+      return new Response(null, { status: 204, headers: noCache })
+    }
     if (area === 'tasks' && method === 'GET' && action === 'runs') return json(store.history(id, summary))
     if (area === 'runs' && method === 'GET' && !action) return json(store.run(id))
     if (area === 'runs' && method === 'GET' && action === 'logs') return downloadLogs(store, id)

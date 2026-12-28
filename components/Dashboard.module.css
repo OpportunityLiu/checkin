@@ -28,8 +28,6 @@
 .dialogHeader,
 .historyTools,
 .retryNotice,
-.logHeader,
-.summaryTop,
 .template,
 .breadcrumb {
   display: flex;
@@ -606,8 +604,7 @@
 }
 .form input:not([type='checkbox']),
 .form select,
-.valueField,
-.picker {
+.valueField {
   font-size: 14px;
   font-weight: 400;
   background: var(--panel);
@@ -626,8 +623,7 @@
 .search:focus-within,
 .form input:not([type='checkbox']):focus,
 .form select:focus,
-.valueField:focus-within,
-.picker:focus {
+.valueField:focus-within {
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: var(--accent);
@@ -753,17 +749,35 @@
   width: min(100%, 570px);
   border-radius: 0;
 }
+.historyButton {
+  position: relative;
+}
+.unread {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff485c;
+}
+.historyButton .unread {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  box-shadow: 0 0 0 2px var(--panel);
+}
 .drawer .dialogHeader {
+  z-index: 2;
   position: sticky;
   top: 0;
   background: var(--panel);
 }
 .historyBody {
-  padding: 24px;
+  padding: 18px 22px;
   display: flex;
   flex-direction: column;
   align-items: start;
-  gap: 18px;
+  gap: 14px;
 }
 .historyBody > * {
   max-width: 100%;
@@ -771,31 +785,6 @@
 .historyBody h2 {
   font-size: 16px;
   margin-right: auto;
-}
-.logHeader {
-  width: 100%;
-  margin-bottom: -8px;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.logHeader h3 {
-  margin: 0;
-  font-weight: 600;
-  font-size: 14px;
-}
-.logHeader span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.logHeader a {
-  margin-left: auto;
-  text-decoration: none;
-}
-.historyBody img {
-  display: block;
-  width: 100%;
-  border-radius: 10px;
-  border: 1px solid var(--line);
 }
 .historyTools {
   width: 100%;
@@ -815,54 +804,6 @@
   border-radius: 8px;
   background: var(--soft);
   font-size: 13px;
-}
-.summary {
-  width: 100%;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-.summaryTop {
-  color: var(--muted);
-  font-size: 12px;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.summaryTop .status {
-  font-size: 14px;
-  margin-right: auto;
-}
-.result {
-  margin-top: 10px;
-  max-height: 32dvh;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.terminal {
-  width: 100%;
-  background: #171b2a;
-  color: #eef1fd;
-  padding: 16px;
-  border-radius: 10px;
-  font:
-    13px/1.8 ui-monospace,
-    Menlo,
-    Consolas,
-    monospace;
-}
-.terminal > div {
-  display: flex;
-  gap: 14px;
-}
-.terminal span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.terminal time {
-  color: #a3adcb;
-  flex: none;
 }
 .spin {
   animation: spin 1s linear infinite;

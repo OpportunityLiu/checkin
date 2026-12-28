@@ -50,6 +50,11 @@ const schema = `
   CREATE UNIQUE INDEX IF NOT EXISTS active ON runs(taskId) WHERE ${ACTIVE};
   CREATE UNIQUE INDEX IF NOT EXISTS single_browser ON runs(status) WHERE status='running';
   CREATE INDEX IF NOT EXISTS history ON runs(taskId,id DESC);
+  CREATE INDEX IF NOT EXISTS failed_runs ON runs(taskId) WHERE status='failed';
+  CREATE TABLE IF NOT EXISTS run_reviews (
+    runId INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    reviewedAt INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS login_sessions (
     runId INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
     digest BLOB NOT NULL, ready INTEGER NOT NULL DEFAULT 0, finishing INTEGER NOT NULL DEFAULT 0
@@ -84,9 +89,11 @@ const summaryFields = `runs.id, taskId, status, "trigger", createdAt, startedAt,
   CASE WHEN "trigger"='login' THEN message ELSE '' END AS message`
 function runSelect(summary: boolean) {
   return `SELECT ${summary ? summaryFields : 'runs.*'},
+    run_reviews.reviewedAt,
     sessions.ready AND NOT sessions.finishing AS loginReady,
     coalesce((SELECT max(id) FROM run_logs WHERE runId=runs.id),0) AS logVersion
-    FROM runs LEFT JOIN login_sessions AS sessions ON sessions.runId=runs.id`
+    FROM runs LEFT JOIN login_sessions AS sessions ON sessions.runId=runs.id
+    LEFT JOIN run_reviews ON run_reviews.runId=runs.id`
 }
 type RunRow = Omit<Run, 'logs' | 'loginReady'> & { logs: string; loginReady: number | null }
 function tokenDigest(token: string) {
@@ -113,6 +120,8 @@ function toRun({ loginReady, ...r }: RunRow): Run {
   }
 }
 const taskCols = `id,templateId,name,enabled,schedule,screenshot,updatedAt,nextAt,variableNames,emptyVariableNames,
+  (SELECT count(*) FROM runs LEFT JOIN run_reviews ON run_reviews.runId=runs.id
+   WHERE taskId=tasks.id AND status='failed' AND run_reviews.runId IS NULL) AS unreadFailures,
   (SELECT json_object('at',retryAt,'attempt',retryAttempt+1,'runId',id)
    FROM runs WHERE taskId=tasks.id AND retryAt IS NOT NULL) AS retry`
 
@@ -327,6 +336,23 @@ export class Store {
     return this.rows<RunRow>(runSelect(summary) + ' WHERE taskId=? ORDER BY id DESC', taskId).map((row) =>
       this.readRun(toRun(row), summary),
     )
+  }
+  review(taskId: number, runIds: unknown) {
+    if (!Array.isArray(runIds) || runIds.some((id) => !Number.isSafeInteger(id) || id < 1))
+      throw new AppError('无效的执行记录编号')
+    this.transaction(() => {
+      this.task(taskId)
+      // Only mark failures shown to the reader. More can arrive while the page is open.
+      const changed = this.write(
+        `INSERT INTO run_reviews(runId,reviewedAt)
+         SELECT id,? FROM runs WHERE taskId=? AND status='failed' AND id IN (SELECT value FROM json_each(?))
+         ON CONFLICT(runId) DO NOTHING`,
+        Date.now(),
+        taskId,
+        JSON.stringify(runIds),
+      )
+      if (changed.changes) this.change()
+    })
   }
   private idle(taskId: number) {
     if (this.row('SELECT 1 FROM runs WHERE taskId=? AND ' + ACTIVE, taskId))

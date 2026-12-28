@@ -54,6 +54,8 @@ function pauseRequest(task) {
 
 ## 运行记录
 
+任务的 `unreadFailures` 是未查看的失败次数。运行状态为 `failed` 且 `reviewedAt` 为 `null` 时显示红点。日历按 `timeZone` 下的 `createdAt` 分日，底色取当天最后一次运行的状态。选中某日、加载全部日志并滚到底时，网页向 `POST /api/tasks/{id}/review` 发送 `{ "runIds": [31, 32] }`，只标记所列且属于该任务的失败记录。查看状态由实例共享，排查问题时只读 API 不会清除红点。
+
 仅在用户需要实际运行时向 `POST /api/tasks/{id}/run` 发送 `{}`。202 表示入队，记录响应中的运行 ID。用 `GET /api/runs/{id}` 查看状态，`queued`、`running` 均未结束。需要回看时用 `GET /api/tasks/{id}/runs?summary=1` 定位，`GET /api/runs/{id}/logs` 下载日志。日志与截图默认保留 30 天。未确认、取消或超时后先核实站点结果，再决定是否重试。
 
 只有 `trigger` 为 `schedule` 或 `retry` 且结果为 `failed` 才会自动重试。间隔从结束时刻起为 1、2、4、8、16、32 分钟，此后每小时一次，按服务端时区换日停止。来源记录的 `retryAt` 表示仍在等待的重试时间。入队后该字段清空，新记录带有 `retryOf` 和从 1 开始的 `retryAttempt`。手动运行会取代等待中的重试。只取消等待时向 `POST /api/runs/{runId}/cancel` 发送 `{}`，原失败记录保留。若已入队，重新读取状态，按新运行 ID 取消。

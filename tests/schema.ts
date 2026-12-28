@@ -1,5 +1,11 @@
 // Reconstruct earlier versions from a fresh, isolated test database.
-export const v4 = `
+export const v5 = `
+  DROP TABLE run_reviews;
+  DROP INDEX failed_runs;
+`
+export const v4 =
+  v5 +
+  `
   DROP INDEX pending_retry;
   DROP INDEX retry_source;
   ALTER TABLE runs DROP COLUMN retryOf;

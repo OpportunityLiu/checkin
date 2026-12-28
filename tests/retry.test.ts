@@ -68,6 +68,36 @@ test('定时失败从结束时刻指数退避，封顶一小时后继续重试�
   assert.equal(db.task(task.id).nextAt, at('08:00', 16))
 })
 
+test('查看失败记录不取消重试，重试成功仍保留之前未查看的失败', (t) => {
+  const { db, clock, task, run } = setup(t)
+  db.finish(run.id, 'failed', '首次失败')
+  clock.now = at('08:01')
+  db.scheduleDue()
+  const first = db.claim('worker')!
+  db.finish(first.id, 'failed', '重试失败')
+  const pending = db.task(task.id)
+  assert.equal(pending.unreadFailures, 2)
+  assert.equal(pending.retry?.at, at('08:03'))
+  const detail = db.run(first.id)
+  db.review(task.id, [first.id])
+  assert.deepEqual(db.task(task.id), { ...pending, unreadFailures: 1 })
+  assert.deepEqual(db.run(first.id), { ...detail, reviewedAt: clock.now })
+  clock.now = at('08:03')
+  db.scheduleDue()
+  const second = db.claim('worker')!
+  assert.equal(second.retryOf, first.id)
+  db.finish(second.id, 'success', '完成')
+  const snapshot = db.snapshot(true)
+  assert.equal(snapshot.runs[0].status, 'success')
+  assert.equal(snapshot.tasks[0].unreadFailures, 1)
+  assert.deepEqual(
+    db.history(task.id, true).map((item) => item.reviewedAt),
+    [null, at('08:01'), null],
+  )
+  db.review(task.id, [run.id])
+  assert.equal(db.task(task.id).unreadFailures, 0)
+})
+
 test('重启保留等待，其他任务可手动执行，到点的重试共用唯一浏览器', (t) => {
   const { db, clock, payload, task, run } = setup(t)
   db.finish(run.id, 'failed', '失败')

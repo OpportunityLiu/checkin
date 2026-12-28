@@ -10,6 +10,7 @@ function formatters(timeZone: string) {
   }
   return {
     timeZone,
+    day: new Intl.DateTimeFormat('sv-SE', { timeZone }).format,
     date: new Intl.DateTimeFormat('zh-CN', { ...options, month: '2-digit', day: '2-digit' }).format,
     clock: new Intl.DateTimeFormat('zh-CN', options).format,
   }

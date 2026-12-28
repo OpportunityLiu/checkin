@@ -255,6 +255,7 @@ function Dashboard() {
           task={task}
           selected={view.runId}
           latest={latest.get(task.id)}
+          refresh={refresh}
           onClose={() => close()}
           onRun={() => run(task)}
           onCancel={cancel}

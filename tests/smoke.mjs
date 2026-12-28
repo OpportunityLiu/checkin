@@ -26,6 +26,9 @@ const logStamp = new Intl.DateTimeFormat('sv-SE', {
 }).format
 const uiDate = (at) => logStamp(at).slice(5).replace('-', '/')
 const uiClock = (at) => logStamp(at).slice(-8)
+const dayKey = (at) => logStamp(at).slice(0, 10)
+const dayCell = (day) => `dialog[open] button[data-day="${day}"]`
+const article = (id) => `dialog[open] article[data-run-id="${id}"]`
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
 const bundled = binaryInfo()
@@ -149,16 +152,21 @@ async function verifyLongLogs(page, add, click) {
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   await click('a[title="长日志"]')
   const href = '/api/' + path + '/logs'
-  const download = await page.waitForSelector('dialog[open] a[href="' + href + '"]', { visible: true })
-  await page.waitForFunction(() =>
-    document.querySelector('dialog[open]')?.textContent.includes('sequence-169'),
+  const download = await page.waitForSelector(article(run.id) + ' a[href="' + href + '"]', { visible: true })
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector)?.textContent.includes('sequence-169'),
+    {},
+    article(run.id),
   )
   const displayed = await page.$eval('dialog[open]', (el) => el.textContent)
   assert.ok(displayed.includes(line) && displayed.includes(result), '网页须显示完整日志和结果')
-  assert.ok(displayed.includes(timeZone) && displayed.includes(uiDate(detail.createdAt)))
-  assert.ok(displayed.includes(uiClock(detail.startedAt) + ' 开始'))
+  assert.ok(displayed.includes(timeZone))
+  assert.ok(await page.$(dayCell(dayKey(detail.createdAt)) + '[aria-pressed="true"]'))
+  const outcome = await page.$eval(article(run.id) + ' [data-result]', (el) => el.textContent)
+  assert.ok(outcome.includes(result), '结果分隔行须显示完整结果')
+  assert.doesNotMatch(outcome, /\d{2}:\d{2}/, '结果分隔行不应重复日志时间')
   assert.deepEqual(
-    await page.$$eval('dialog[open] time', (nodes) => nodes.map((node) => node.textContent)),
+    await page.$$eval(article(run.id) + ' time', (nodes) => nodes.map((node) => node.textContent)),
     detail.logs.map((entry) => uiClock(entry.at)),
   )
   const attachment = await proxy.request(await download.evaluate((a) => a.getAttribute('href')))
@@ -204,15 +212,14 @@ async function verifyNavigation(page, click, first) {
   assert.equal(params.get('filter'), 'paused')
 
   await click('a[title="手动"]')
-  const picker = 'dialog[open] select[aria-label="查看运行记录"]'
-  await page.waitForSelector(picker + ' option[value="' + first.id + '"]')
+  const locate = article(first.id) + ` button[aria-label="定位运行记录 #${first.id}"]`
+  await page.waitForSelector(locate)
   assert.equal(route(page), task + '/history')
-  assert.notEqual(await page.$eval(picker, (el) => el.value), String(first.id))
-  await page.select(picker, String(first.id))
+  await click(locate)
   const selected = async () => {
-    await page.waitForSelector('dialog[open] a[href="/api/runs/' + first.id + '/logs"]')
+    await page.waitForSelector(article(first.id) + ' a[href="/api/runs/' + first.id + '/logs"]')
     assert.equal(route(page), task + '/history/' + first.id)
-    assert.equal(await page.$eval(picker, (el) => el.value), String(first.id))
+    assert.ok(await page.$(dayCell(dayKey(first.createdAt)) + '[aria-pressed="true"]'))
   }
   await selected()
   await page.reload({ waitUntil: 'domcontentloaded' })
@@ -236,6 +243,169 @@ async function verifyNavigation(page, click, first) {
   await page.goForward()
   await selected()
   console.log('PASS: selected run reload, draft protection, history back/forward and list filters')
+}
+
+function seedHistory(taskId, days) {
+  const db = new DatabaseSync(join(tmp, 'checkin.db'))
+  try {
+    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE')
+    const insert = db.prepare(`INSERT INTO runs
+      (taskId, status, "trigger", createdAt, startedAt, endedAt, message)
+      VALUES (?, ?, 'schedule', ?, ?, ?, ?)`)
+    const log = db.prepare('INSERT INTO run_logs (runId, at, message) VALUES (?, ?, ?)')
+    const record = (status, message, createdAt, startedAt = createdAt) => {
+      const { lastInsertRowid: id } = insert.run(
+        taskId,
+        status,
+        createdAt,
+        startedAt,
+        startedAt + 1200,
+        message,
+      )
+      log.run(id, startedAt, '正在检查签到状态')
+      return id
+    }
+    const at = (day, hour) => Date.parse(days[day]) + hour * 3_600_000
+    for (const i of [0, 3, 5, 7, 8, 11, 14, 15, 16, 19, 21, 23]) record('success', '签到完成', at(i, 16))
+    record('cancelled', '用户已取消', at(24, 16))
+    record('login_required', '请重新登录', at(25, 16))
+    record('success', '签到完成', at(27, 16))
+    // In both test zones 02:00 UTC is the previous evening and 09:00 UTC is the next morning.
+    const overnight = record('failed', '页面加载超时', at(28, 2), at(28, 9))
+    const first = record('failed', '签到入口未出现', at(28, 15))
+    for (let i = 1; i <= 50; i++) log.run(first, at(28, 15) + i * 20, '检查签到入口 ' + i)
+    const second = record('failed', '未收到签到确认', at(28, 16))
+    const success = record('success', '签到完成，获得 10 积分', at(28, 17))
+    db.exec('COMMIT')
+    return { overnight, first, second, success }
+  } finally {
+    db.close()
+  }
+}
+
+async function checkHistoryLayout(page) {
+  const preview = process.env.CHECKIN_PREVIEW_DIR
+  const dialog = await page.waitForSelector('dialog[open]')
+  const desktop = page.viewport()
+  for (const [width, theme] of [
+    [desktop.width, 'dark'],
+    [375, 'light'],
+  ]) {
+    await page.setViewport({ width, height: 1080 })
+    await dialog.evaluate((el, theme) => {
+      document.documentElement.dataset.theme = theme
+      el.scrollTop = 0
+    }, theme)
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), '运行记录不应横向溢出')
+    if (preview) {
+      // Capture the final theme colors after the button transitions finish.
+      await dialog.evaluate(async (el) => {
+        const transitions = el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition)
+        await Promise.allSettled(transitions.map((a) => a.finished))
+      })
+      const file = theme === 'dark' ? 'history-dark.png' : 'history-mobile.png'
+      await dialog.screenshot({ path: join(preview, file) })
+    }
+  }
+  await page.setViewport(desktop)
+}
+
+async function verifyHistory(page, add, click) {
+  const template = await call('templates', {
+    name: '签到演示',
+    url: 'http://127.0.0.1:' + fixture.address().port + '/',
+    script: `await page.waitForSelector('#wait-for-cancel')`,
+  })
+  const task = await add('每日签到', false, template.id)
+  // Use UTC arithmetic on the service's calendar date so DST cannot shift a day.
+  const today = Date.parse(dayKey(Date.now()))
+  const days = Array.from({ length: 30 }, (_, i) =>
+    new Date(today - (29 - i) * 86_400_000).toISOString().slice(0, 10),
+  )
+  const { overnight, first, second, success } = seedHistory(task.id, days)
+  const history = 'tr:has(a[title="每日签到"]) button[aria-label="运行记录"]'
+  const cell = (i) => dayCell(days[i])
+  const unread = (selector) => selector + ' [data-unread]'
+  const openDay = async (index, latest) => {
+    await click(cell(index))
+    await page.waitForSelector(cell(index) + '[aria-pressed="true"]')
+    await page.waitForSelector(article(latest) + ' time')
+    assert.equal(route(page), `#/tasks/${task.id}/history/${latest}`)
+  }
+  const latestDay = async () => {
+    await page.waitForSelector(cell(28) + '[aria-pressed="true"]')
+    for (const id of [first, second, success]) await page.waitForSelector(article(id) + ' time')
+    assert.equal((await page.$$('dialog[open] article[data-run-id]')).length, 3)
+    assert.equal(await page.$(article(overnight)), null)
+    assert.ok(await page.$(unread(cell(27))))
+    assert.ok(await page.$(unread(history)))
+  }
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector(unread(history))
+  await click(history)
+  await latestDay()
+  const cells = await page.$$eval('dialog[open] button[data-day]', (nodes) =>
+    nodes.map((el) => ({
+      day: el.dataset.day,
+      tone: el.dataset.tone,
+      disabled: el.disabled,
+      x: el.getBoundingClientRect().x,
+    })),
+  )
+  assert.deepEqual(
+    cells.map((c) => c.day),
+    days,
+  )
+  const monday = Math.min(...cells.map((c) => c.x))
+  for (const c of cells) assert.equal(c.x === monday, new Date(c.day).getUTCDay() === 1, c.day)
+  assert.deepEqual(
+    [24, 25, 27, 28].map((i) => cells[i].tone),
+    ['cancelled', 'attention', 'failed', 'success'],
+  )
+  assert.ok(cells[29].disabled && !cells[28].disabled)
+  const dots = [cell(28), article(first), article(second)].map(unread)
+  for (const selector of dots) assert.ok(await page.$(selector), selector)
+  for (const selector of [cell(24), cell(25), article(success)])
+    assert.equal(await page.$(unread(selector)), null)
+  await checkHistoryLayout(page)
+
+  const halfway = await page.$eval('dialog[open]', (el) => {
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
+    return el.scrollTop
+  })
+  assert.ok(halfway > 100, '长日志应可在运行记录弹窗内滚动')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await latestDay()
+  for (const selector of dots) assert.ok(await page.$(selector), '未滚到底时刷新应保留红点')
+  await page.$eval('dialog[open]', (el) => {
+    el.scrollTop = el.scrollHeight
+  })
+  for (const selector of dots) await page.waitForSelector(selector, { hidden: true })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await latestDay()
+  for (const selector of dots) assert.equal(await page.$(selector), null, '触底后仅当天的红点应消失')
+
+  // A short day fits in one viewport, so no scroll event is needed to review it.
+  const desktop = page.viewport()
+  await page.setViewport({ ...desktop, height: 1200 })
+  await openDay(27, overnight)
+  assert.equal(await page.$(article(first)), null)
+  assert.ok(await page.$eval('dialog[open]', (el) => el.scrollHeight <= el.clientHeight + 1))
+  await page.waitForSelector(unread(cell(27)), { hidden: true })
+  await page.waitForSelector(unread(history), { hidden: true })
+  assert.ok(await page.$(cell(27) + '[data-tone="failed"]'))
+  await page.setViewport(desktop)
+  await openDay(28, success)
+
+  const pending = await call('tasks/' + task.id + '/run', {})
+  await page.waitForSelector(cell(29) + '[data-tone="active"]')
+  await call('runs/' + pending.id + '/cancel', {})
+  await page.waitForSelector(cell(29) + '[data-tone="cancelled"]')
+  await page.goBack()
+  await page.waitForSelector('dialog[open]', { hidden: true })
+  await page.waitForSelector(history)
+  assert.equal(await page.$(unread(history)), null)
+  console.log('PASS: 30-day calendar, service dates, navigation and daily failure review at end of logs')
 }
 
 async function verifyRetry(page, add, click) {
@@ -284,8 +454,9 @@ async function verifyRetry(page, add, click) {
       {},
       uiDate(second.retryAt),
     )
-    await click('button[title="查看上一次失败的运行记录"]')
-    await page.waitForSelector('dialog[open] a[href="/api/runs/' + first.id + '/logs"]')
+    await click(article(second.id) + ' button[title="查看上一次失败的运行记录"]')
+    await page.waitForSelector(article(first.id) + ' a[href="/api/runs/' + first.id + '/logs"]')
+    assert.equal(route(page), `#/tasks/${task.id}/history/${first.id}`)
     await click('dialog[open] ::-p-text(取消重试)')
     await waitFor(async () => (await state()).retry === null)
     const cancelled = await call('runs/' + second.id)
@@ -566,6 +737,7 @@ async function verifyConsole(add, first, templateId) {
     await click('dialog[open] button[aria-label="关闭"]')
     await page.waitForSelector('dialog[open]', { hidden: true })
     await verifyNavigation(page, click, first)
+    await verifyHistory(page, add, click)
     await verifyRetry(page, add, click)
   } finally {
     await browser.close()

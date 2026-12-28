@@ -1,0 +1,283 @@
+.calendar,
+.dayLog {
+  width: 100%;
+}
+
+.calendar {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.range,
+.pending,
+.legend,
+.legend span,
+.heading,
+.actions,
+.actions button,
+.actions a,
+.outcome {
+  display: flex;
+  align-items: center;
+}
+
+.range {
+  font-size: 13px;
+  font-weight: 580;
+  gap: 7px;
+  min-height: 26px;
+}
+.range > svg {
+  color: var(--muted);
+}
+.pending {
+  margin-left: auto;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--danger);
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+}
+.pending:hover {
+  text-decoration: underline;
+}
+
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin: 9px 0 12px;
+  text-align: center;
+}
+.days > span {
+  color: var(--muted);
+  font-size: 12px;
+  padding-bottom: 2px;
+}
+.calendar [data-tone='success'] {
+  --tone: var(--ok);
+}
+.calendar [data-tone='failed'] {
+  --tone: var(--danger);
+}
+.calendar [data-tone='attention'] {
+  --tone: var(--warn);
+}
+.calendar [data-tone='active'] {
+  --tone: var(--accent);
+}
+.calendar [data-tone='cancelled'] {
+  --tone: var(--muted);
+}
+
+.days button {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  padding: 0;
+  font-size: 13px;
+  line-height: 30px;
+}
+.days button[data-tone] {
+  background: color-mix(in srgb, var(--tone) 13%, var(--panel));
+  color: var(--tone);
+  font-weight: 590;
+}
+.days button:hover:enabled {
+  background: color-mix(in srgb, var(--tone) 22%, var(--panel));
+}
+.days button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--accent);
+}
+.days button[aria-current='date'] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.days i {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  box-shadow: 0 0 0 1px var(--panel);
+}
+
+.legend {
+  gap: 6px 16px;
+  justify-content: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.legend span {
+  gap: 5px;
+}
+.legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--tone) 66%, var(--panel));
+}
+
+.heading {
+  gap: 4px 9px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 2px 0 10px;
+}
+.heading h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+.heading span:last-child {
+  margin-left: auto;
+}
+
+/* The log viewer has the same dark surface in both themes. */
+.terminal {
+  --muted: #aab6d1;
+  --ok: #55dcb4;
+  --danger: #ff93a2;
+  --warn: #ffca80;
+  --accent: #b4aeff;
+  background: #171b2a;
+  color: #eef1fd;
+  border-radius: 10px;
+  overflow: clip;
+  font-size: 13px;
+}
+.run + .run {
+  border-top: 1px solid #343b50;
+}
+.result {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  column-gap: 10px;
+  padding: 6px 10px 6px 14px;
+  background: #22283a;
+  scroll-margin-top: 74px;
+}
+.run[data-selected='true'] .result {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.outcome {
+  gap: 6px;
+  white-space: nowrap;
+}
+.message,
+.lines span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.actions {
+  gap: 2px;
+  min-width: 0;
+}
+.actions button,
+.actions a {
+  min-height: 28px;
+  padding: 0 6px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: 5px;
+  font-size: 12px;
+  gap: 4px;
+}
+.actions button:hover,
+.actions a:hover {
+  color: #fff;
+  background: #ffffff14;
+}
+.lines {
+  padding: 10px 14px 12px;
+  font:
+    13px/1.8 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+}
+.lines > div {
+  display: flex;
+  gap: 14px;
+}
+.lines time {
+  color: var(--muted);
+  flex: none;
+}
+.image {
+  display: block;
+  padding: 0 14px 12px;
+}
+.image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+@media (max-width: 540px) {
+  .heading {
+    font-size: 11px;
+    column-gap: 6px;
+  }
+  .heading h3 {
+    font-size: 13px;
+  }
+  .range {
+    flex-wrap: wrap;
+    gap: 3px 5px;
+  }
+  .calendar {
+    padding: 10px;
+  }
+  .days {
+    gap: 4px;
+  }
+  .days button {
+    font-size: 12px;
+    line-height: 34px;
+  }
+  .days i {
+    right: 3px;
+    top: 3px;
+    width: 6px;
+    height: 6px;
+  }
+  .legend {
+    column-gap: 10px;
+  }
+  .legend span {
+    gap: 3px;
+  }
+  .result {
+    padding: 5px 5px 5px 10px;
+    column-gap: 6px;
+  }
+  .message,
+  .outcome [data-status] {
+    font-size: 12px;
+  }
+  .actions button span {
+    display: none;
+  }
+  .lines {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .lines > div {
+    gap: 9px;
+  }
+}

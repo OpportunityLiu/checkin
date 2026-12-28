@@ -132,17 +132,17 @@ export function TaskTable({
   const onCreate = () => navigate('tasks/new')
   const names = new Map(templates.map((t) => [t.id, t.name]))
   const needle = query.trim().toLowerCase()
+  const needsAttention = (task: Task) => task.unreadFailures > 0 || isAlert(latest.get(task.id))
   const visible = tasks.filter(
     (t) =>
-      (filter === 'all' ||
-        (filter === 'alert' ? isAlert(latest.get(t.id)) : t.enabled === (filter === 'active'))) &&
+      (filter === 'all' || (filter === 'alert' ? needsAttention(t) : t.enabled === (filter === 'active'))) &&
       [t.name, names.get(t.templateId)].some((name) => name?.toLowerCase().includes(needle)),
   )
   const next = tasks
     .map(nextRun)
     .filter((n) => n !== null)
     .sort((a, b) => a.at - b.at)[0]
-  const alerts = tasks.filter((t) => isAlert(latest.get(t.id))).length
+  const alerts = tasks.filter(needsAttention).length
   const active = tasks.filter((t) => isBusy(latest.get(t.id))).length
 
   return (
@@ -276,12 +276,20 @@ export function TaskTable({
                             {task.id === loginTaskId ? '返回登录' : '手动登录'}
                           </button>
                           <button
-                            className={s.icon}
-                            title="运行记录"
+                            className={`${s.icon} ${s.historyButton}`}
+                            title={
+                              task.unreadFailures
+                                ? `运行记录 · ${task.unreadFailures} 条失败待查看`
+                                : '运行记录'
+                            }
                             aria-label="运行记录"
+                            aria-description={
+                              task.unreadFailures ? `${task.unreadFailures} 条失败待查看` : undefined
+                            }
                             onClick={() => navigate(`tasks/${task.id}/history`)}
                           >
                             <History size={17} />
+                            {task.unreadFailures > 0 && <i className={s.unread} data-unread aria-hidden />}
                           </button>
                           <button
                             className={s.icon}

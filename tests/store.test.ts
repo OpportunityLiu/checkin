@@ -7,7 +7,7 @@ import { blankSchedule, type SchedulePoint } from '../lib/types'
 import { Store } from '../lib/store'
 import { validateTask, validateTemplate } from '../lib/validation'
 import { handle } from '../lib/api'
-import { v1, v2 } from './schema'
+import { v1, v2, v5 } from './schema'
 
 const fixed = (time: string): SchedulePoint => ({ time, sigma: 0, tau: 0, before: 0, after: 0 })
 const at = (time: string, day = 15) => Date.parse('2026-12-' + day + 'T' + time)
@@ -121,6 +121,128 @@ test('旧版日志和追加日志均可查看，长文本、下载和列表摘�
   assert.equal(db.db.prepare('SELECT * FROM run_logs WHERE runId=?').get(id), undefined)
   assert.equal((await get(url + '/logs')).status, 404)
   assert.equal((await get(url)).status, 404)
+})
+
+test('同源批量确认只覆盖本次展示的失败，保留其他日期、其他任务和后来出现的失败', async (t) => {
+  let now = at('09:00')
+  t.mock.method(Date, 'now', () => now)
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  const other = db.saveTask(payload)
+  const origin = process.env.CHECKIN_ORIGIN || 'http://127.0.0.1:8924'
+  const review = (runIds: unknown, from = origin, taskId = task.id) => {
+    const path = ['tasks', String(taskId), 'review']
+    return handle(
+      new Request(origin + '/api/' + path.join('/'), {
+        method: 'POST',
+        headers: { host: new URL(origin).host, origin: from, 'content-type': 'application/json' },
+        body: JSON.stringify({ runIds }),
+      }),
+      path,
+      db,
+    )
+  }
+  db.acquire('worker')
+  const fail = (taskId: number) => {
+    const { id } = db.manual(taskId)
+    db.claim('worker')
+    db.log(id, '长日志'.repeat(50_000))
+    db.finish(id, 'failed', '长结果'.repeat(5000))
+    return id
+  }
+  const yesterday = fail(task.id)
+  now = at('09:00', 16)
+  const first = fail(task.id)
+  const second = fail(task.id)
+  const detail = db.run(second)
+  const summary = db.snapshot(true).runs[0]
+  assert.equal(detail.reviewedAt, null)
+  assert.equal(summary.reviewedAt, null)
+  assert.equal(summary.message, '')
+  assert.deepEqual(summary.logs, [])
+  const later = fail(task.id)
+  const foreign = fail(other.id)
+  const revision = db.runtime().revision
+  const ids = [first, second, first, foreign]
+  assert.equal((await review(ids, 'https://invalid.example')).status, 403)
+  assert.equal((await review(ids, origin, other.id + 1)).status, 404)
+  for (const invalid of [undefined, first, [first, '2'], [0], [-1], [0.1], [2 ** 53]])
+    assert.equal((await review(invalid)).status, 400)
+  assert.equal(db.task(task.id).unreadFailures, 4)
+  const reviewedAt = now
+  assert.equal((await review(ids)).status, 204)
+  assert.deepEqual(db.run(second), { ...detail, reviewedAt })
+  assert.deepEqual(db.task(task.id), { ...task, unreadFailures: 2 })
+  assert.equal(db.task(other.id).unreadFailures, 1)
+  now += 1000
+  assert.equal((await review(ids)).status, 204)
+  const reopened = new Store(db.dir)
+  t.after(() => reopened.db.close())
+  assert.deepEqual(
+    reopened.history(task.id, true).map((run) => [run.id, run.reviewedAt]),
+    [
+      [later, null],
+      [second, reviewedAt],
+      [first, reviewedAt],
+      [yesterday, null],
+    ],
+  )
+  assert.equal(reopened.runtime().revision, revision + 1)
+})
+
+test('批量查看跳过排队、执行中以及非失败的结果', (t) => {
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  db.acquire('worker')
+  const statuses = [
+    'success',
+    'already',
+    'login_required',
+    'manual_required',
+    'unconfirmed',
+    'cancelled',
+  ] as const
+  for (const status of statuses) {
+    const { id } = db.manual(task.id)
+    db.review(task.id, [id])
+    db.claim('worker')
+    db.review(task.id, [id])
+    db.finish(id, status, status)
+    db.review(task.id, [id])
+    assert.equal(db.run(id).reviewedAt, null)
+  }
+  assert.equal(db.task(task.id).unreadFailures, 0)
+})
+
+test('旧库失败记录默认未确认，过期或删除任务会清理对应的确认记录', (t) => {
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  db.acquire('worker')
+  const fail = () => {
+    const { id } = db.manual(task.id)
+    db.claim('worker')
+    db.finish(id, 'failed', '失败')
+    return id
+  }
+  const old = fail()
+  fail()
+  db.db.exec(v5)
+  const upgraded = new Store(db.dir)
+  t.after(() => upgraded.db.close())
+  assert.equal(upgraded.run(old).reviewedAt, null)
+  assert.equal(upgraded.task(task.id).unreadFailures, 2)
+  assert.equal(upgraded.saveTask(payload).unreadFailures, 0)
+  upgraded.review(task.id, [old])
+  assert.equal(upgraded.task(task.id).unreadFailures, 1)
+  const reviews = upgraded.db.prepare('SELECT runId FROM run_reviews')
+  upgraded.clean(Date.now() + 31 * 86_400_000)
+  assert.equal(upgraded.task(task.id).unreadFailures, 0)
+  assert.deepEqual(reviews.all(), [])
+  const recent = fail()
+  upgraded.review(task.id, [old, recent])
+  assert.equal(reviews.get()?.runId, recent)
+  upgraded.deleteTask(task.id)
+  assert.deepEqual(reviews.all(), [])
 })
 
 test('取消执行只返回状态，已写入的完整日志仍在详情内', (t) => {
