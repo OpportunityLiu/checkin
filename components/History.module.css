@@ -520,7 +520,7 @@
   .tickLabel {
   opacity: 1;
 }
-.rail button:is([data-mark='true'], [aria-current], :focus-visible, :hover) .tick {
+.rail button:is([data-mark='true'], :focus-visible, :hover) .tick {
   width: 21px;
 }
 .rail button[aria-pressed='true'] .tick {

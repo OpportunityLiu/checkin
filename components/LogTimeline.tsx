@@ -63,7 +63,7 @@ function DayRail({
 }) {
   return (
     <nav className={s.rail} aria-label="日志日历">
-      {days.map(({ key, records, tone, unread }, i) => {
+      {days.map(({ key, column, records, tone, unread }) => {
         const status = tone ? records.length + ' 次运行 · ' + tones[tone] : '暂无记录'
         const pending = unread ? ' · ' + unread + ' 条失败待查看' : ''
         const label = key === today ? '今天' : Number(key.slice(5, 7)) + '/' + Number(key.slice(8))
@@ -73,7 +73,7 @@ function DayRail({
             data-day={key}
             data-tone={tone}
             disabled={!records.length && key !== today}
-            data-mark={i === 0 || key.endsWith('-01') || (i % 5 === 0 && i < days.length - 2)}
+            data-mark={column === 7}
             aria-label={key + '，' + status + pending}
             aria-current={key === today ? 'date' : undefined}
             aria-pressed={key === active}

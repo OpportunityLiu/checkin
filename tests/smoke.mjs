@@ -340,6 +340,14 @@ async function verifyTimeline(page, click, days, first, success) {
   await active(29)
   assert.match(await page.title(), /总日志/)
   assert.equal(route(page), '#/logs')
+  const marks = await page.$$eval('nav[aria-label="日志日历"] [data-mark="true"]', (buttons) =>
+    buttons.map((button) => button.dataset.day),
+  )
+  assert.deepEqual(
+    marks,
+    days.filter((key) => new Date(key).getUTCDay() === 0),
+    '周日固定显示长刻度',
+  )
   const dates = await page.$$eval('section[data-log-day]', (nodes) => nodes.map((el) => el.dataset.logDay))
   assert.deepEqual(dates, [...dates].sort(), '总日志按日从旧到新排列')
   assert.equal(dates.at(-1), days[29])
