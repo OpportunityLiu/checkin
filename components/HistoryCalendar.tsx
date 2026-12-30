@@ -4,7 +4,26 @@ import { statuses } from './DashboardData'
 import s from './History.module.css'
 import shared from './Dashboard.module.css'
 
-const tones = { success: '完成', failed: '失败', attention: '待处理', active: '进行中', cancelled: '已取消' }
+export const tones = {
+  success: '完成',
+  failed: '失败',
+  attention: '待处理',
+  active: '进行中',
+  cancelled: '已取消',
+}
+
+export function Legend({ label }: { label: string }) {
+  return (
+    <div className={s.legend} aria-label={label}>
+      {Object.entries(tones).map(([tone, name]) => (
+        <span key={tone} data-tone={tone}>
+          <i />
+          {name}
+        </span>
+      ))}
+    </div>
+  )
+}
 
 export function shortDate(key: string) {
   return Number(key.slice(5, 7)) + ' 月 ' + Number(key.slice(8)) + ' 日'
@@ -67,14 +86,7 @@ export function HistoryCalendar({
           )
         })}
       </div>
-      <div className={s.legend} aria-label="每天最后一次运行的状态">
-        {Object.entries(tones).map(([tone, label]) => (
-          <span key={tone} data-tone={tone}>
-            <i />
-            {label}
-          </span>
-        ))}
-      </div>
+      <Legend label="每天最后一次运行的状态" />
     </section>
   )
 }

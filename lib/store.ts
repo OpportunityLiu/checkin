@@ -82,13 +82,18 @@ type TaskRow = Omit<Task, 'variableNames' | 'emptyVariableNames' | 'schedule' | 
   schedule: string
   retry: string | null
 }
-// Dashboard summaries need neither the log contents nor long result messages.
-// Interactive login has its own short status message in the login dialog.
+// The global log needs one line per run. Read one extra code point to detect
+// truncation without loading entire result messages or legacy log arrays.
+const PREVIEW_LENGTH = 256
 const summaryFields = `runs.id, taskId, status, "trigger", createdAt, startedAt, endedAt,
-  screenshot, cancelRequested, retryOf, retryAttempt, retryAt, '[]' AS logs,
-  CASE WHEN "trigger"='login' THEN message ELSE '' END AS message`
-function runSelect(summary: boolean) {
-  return `SELECT ${summary ? summaryFields : 'runs.*'},
+  screenshot, cancelRequested, retryOf, retryAttempt, retryAt, '[]' AS logs`
+function runSelect(summary: boolean | 'preview') {
+  const message =
+    summary === 'preview'
+      ? `substr(message,1,${PREVIEW_LENGTH + 1})`
+      : `CASE WHEN "trigger"='login' THEN message ELSE '' END`
+  const fields = summary ? `${summaryFields}, ${message} AS message` : 'runs.*'
+  return `SELECT ${fields},
     run_reviews.reviewedAt,
     sessions.ready AND NOT sessions.finishing AS loginReady,
     coalesce((SELECT max(id) FROM run_logs WHERE runId=runs.id),0) AS logVersion
@@ -330,6 +335,17 @@ export class Store {
   }
   run(id: number) {
     return this.readRun(this.runHeader(id), false)
+  }
+  runSummaries() {
+    return this.rows<RunRow>(
+      runSelect('preview') + ' WHERE endedAt IS NULL OR endedAt>=? ORDER BY id DESC',
+      Date.now() - RETENTION,
+    ).map((row) => {
+      const chars = Array.from(row.message)
+      const preview =
+        chars.length > PREVIEW_LENGTH ? chars.slice(0, PREVIEW_LENGTH - 1).join('') + '…' : row.message
+      return toRun({ ...row, message: preview.replace(/\s+/g, ' ').trim() })
+    })
   }
   history(taskId: number, summary = false) {
     this.task(taskId)

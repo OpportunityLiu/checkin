@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, useState } from 'react'
-import { CornerUpLeft, Download, ImageIcon, LoaderCircle } from 'lucide-react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight, CornerUpLeft, Download, ImageIcon, LoaderCircle } from 'lucide-react'
 import type { Run } from '@/lib/types'
 import { isUnread, type HistoryDay } from '@/lib/history'
-import { elapsed, errorOf, isBusy, request } from './DashboardData'
+import { elapsed, errorOf, isBusy, request, statuses } from './DashboardData'
 import { shortDate } from './HistoryCalendar'
 import { useTime } from './Time'
 import { ErrorNote, Status } from './Shell'
@@ -32,25 +32,40 @@ const LogOutput = memo(function LogOutput({ run }: { run: Run }) {
   )
 })
 
-function RunDetails({
+export function RunDetails({
   summary,
   detail,
   error,
   retry,
   selected,
   onSelect,
+  expanded,
+  onToggle,
+  taskName,
+  children,
 }: {
   summary: Run
   detail?: Run
   error?: string
   retry: () => void
-  selected: boolean
+  selected?: boolean
   onSelect: (id: number) => void
+  expanded: boolean
+  onToggle: () => void
+  taskName?: string
+  children?: ReactNode
 }) {
-  const { date } = useTime()
+  const { date, clock } = useTime()
   const [showImage, setShowImage] = useState(false)
   const run = detail?.endedAt ? detail : summary
   const { id, retryOf } = run
+  const prefix = statuses[run.status]
+  const message =
+    run.message === prefix
+      ? ''
+      : run.message.startsWith(prefix + ' · ')
+        ? run.message.slice(prefix.length + 3)
+        : run.message
   const info = [
     triggerLabel(run),
     date(run.startedAt ?? run.createdAt),
@@ -60,13 +75,39 @@ function RunDetails({
     .filter(Boolean)
     .join(' · ')
   return (
-    <article data-run-id={id} className={s.run} aria-label={'运行记录 #' + id} data-selected={selected}>
+    <article
+      data-run-id={id}
+      className={s.run}
+      aria-label={'运行记录 #' + id}
+      data-selected={selected}
+      data-aggregate={!!taskName}
+    >
       <div className={s.result} data-result>
-        <span className={s.outcome}>
-          {isUnread(summary) && <i className={shared.unread} data-unread title="失败待查看" />}
-          <Status run={run} />
-        </span>
-        <span className={s.message}>{run.message}</span>
+        <button
+          data-toggle-log
+          className={s.toggleLog}
+          aria-expanded={expanded}
+          aria-controls={expanded ? 'log-' + id : undefined}
+          title={expanded ? '折叠日志' : '展开日志'}
+          onClick={onToggle}
+        >
+          <ChevronRight size={15} className={s.chevron} aria-hidden />
+          {taskName && (
+            <>
+              <time className={s.runTime} title={'入队时间 · ' + date(run.createdAt)}>
+                {clock(run.createdAt)}
+              </time>
+              <strong className={s.taskName} title={taskName}>
+                {taskName}
+              </strong>
+            </>
+          )}
+          <span className={s.outcome}>
+            {isUnread(summary) && <i className={shared.unread} data-unread title="失败待查看" />}
+            <Status run={run} />
+          </span>
+          <span className={s.message}>{message}</span>
+        </button>
         <span className={s.actions}>
           <button title={info} aria-label={'定位运行记录 #' + id} onClick={() => onSelect(id)}>
             <span>{triggerLabel(run)}</span> #{id}
@@ -82,9 +123,12 @@ function RunDetails({
           )}
           {run.screenshot && (
             <button
-              title={showImage ? '收起失败截图' : '查看失败截图'}
-              aria-expanded={showImage}
-              onClick={() => setShowImage((v) => !v)}
+              title={expanded && showImage ? '收起失败截图' : '查看失败截图'}
+              aria-expanded={expanded && showImage}
+              onClick={() => {
+                if (!expanded) onToggle()
+                setShowImage(!expanded || !showImage)
+              }}
             >
               <ImageIcon size={15} />
             </button>
@@ -94,21 +138,26 @@ function RunDetails({
           </a>
         </span>
       </div>
-      {detail && <LogOutput run={detail} />}
-      {error ? (
-        <ErrorNote>
-          {error}
-          <button className={shared.link} onClick={retry}>
-            重新加载
-          </button>
-        </ErrorNote>
-      ) : (
-        !detail && <LoaderCircle className={shared.spin} aria-label="加载日志" size={16} />
-      )}
-      {showImage && (
-        <a className={s.image} href={'/api/runs/' + id + '/screenshot'} rel="noreferrer" target="_blank">
-          <img src={'/api/runs/' + id + '/screenshot'} alt="本次运行失败时的截图" />
-        </a>
+      {expanded && (
+        <div id={'log-' + id}>
+          {detail && <LogOutput run={detail} />}
+          {error ? (
+            <ErrorNote>
+              {error}
+              <button className={shared.link} onClick={retry}>
+                重新加载
+              </button>
+            </ErrorNote>
+          ) : (
+            !detail && <LoaderCircle className={shared.spin} aria-label="加载日志" size={16} />
+          )}
+          {showImage && (
+            <a className={s.image} href={'/api/runs/' + id + '/screenshot'} rel="noreferrer" target="_blank">
+              <img src={'/api/runs/' + id + '/screenshot'} alt="本次运行失败时的截图" />
+            </a>
+          )}
+          {children}
+        </div>
       )}
     </article>
   )
@@ -122,9 +171,8 @@ function current(detail: Run | undefined, summary: Run) {
   )
 }
 
-// The component is keyed by calendar day. Bound parallel reads, abort them on
-// date changes, and coalesce live updates instead of restarting a large download.
-function useDayLogs(records: Run[]) {
+// Bound parallel reads and coalesce live updates instead of restarting a large download.
+export function useRunDetails(records: Run[]) {
   const [details, setDetails] = useState(() => new Map<number, Run>())
   const [errors, setErrors] = useState(() => new Map<number, string>())
   const active = useRef<AbortController | null>(null)
@@ -137,6 +185,12 @@ function useDayLogs(records: Run[]) {
   )
   useEffect(() => {
     if (active.current) return
+    // Drop potentially large log bodies when no longer requested.
+    const wanted = new Set(records.map((r) => r.id))
+    if ([...details.keys()].some((id) => !wanted.has(id))) {
+      setDetails(new Map([...details].filter(([id]) => wanted.has(id))))
+      return
+    }
     const batch = records.filter((r) => !errors.has(r.id) && !current(details.get(r.id), r)).slice(0, 6)
     if (!batch.length) return
     const controller = new AbortController()
@@ -156,16 +210,19 @@ function useDayLogs(records: Run[]) {
       setDetails(next)
     })
   }, [records, details, errors])
+  const retry = useCallback(() => setErrors(new Map()), [])
   return {
     details,
     errors,
-    retry: () => setErrors(new Map()),
+    retry,
     ready: records.every((r) => current(details.get(r.id), r)),
   }
 }
 
 export default function DayLog({
   day,
+  folded,
+  onToggle,
   selected,
   onSelect,
   refresh,
@@ -173,6 +230,8 @@ export default function DayLog({
   reloadHistory,
 }: {
   day: HistoryDay
+  folded: number[]
+  onToggle: (id: number) => void
   selected?: number
   onSelect: (id: number) => void
   refresh: () => Promise<void>
@@ -181,7 +240,7 @@ export default function DayLog({
 }) {
   const { timeZone } = useTime()
   const { records } = day
-  const { details, errors, retry, ready } = useDayLogs(records)
+  const { details, errors, retry, ready } = useRunDetails(records)
   const section = useRef<HTMLElement>(null)
   const located = useRef<number | undefined>(undefined)
   const [reviewError, setReviewError] = useState('')
@@ -189,7 +248,7 @@ export default function DayLog({
   const failures =
     ready && historyReady
       ? records
-          .filter(isUnread)
+          .filter((run) => isUnread(run) && !folded.includes(run.id))
           .map((r) => r.id)
           .join(',')
       : ''
@@ -255,6 +314,8 @@ export default function DayLog({
               retry()
             }}
             selected={selected === run.id}
+            expanded={!folded.includes(run.id)}
+            onToggle={() => onToggle(run.id)}
             onSelect={onSelect}
           />
         ))}

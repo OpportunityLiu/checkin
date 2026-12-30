@@ -3,7 +3,7 @@ import { LoaderCircle, PencilLine } from 'lucide-react'
 import type { Run, Task } from '@/lib/types'
 import { historyDays, isUnread } from '@/lib/history'
 import { errorOf, request } from './DashboardData'
-import { useTime } from './Time'
+import { useTime, useToday } from './Time'
 import { Dialog, ErrorNote } from './Shell'
 import { useNavigation } from './Navigation'
 import { RunButton } from './Dashboard'
@@ -33,11 +33,8 @@ export default function TaskHistory({
   error: string
 }) {
   const { date, day } = useTime()
-  const [today, setToday] = useState(() => day(Date.now()))
-  useEffect(() => {
-    const timer = window.setInterval(() => setToday(day(Date.now())), 60_000)
-    return () => clearInterval(timer)
-  }, [day])
+  const today = useToday()
+  const [folded, setFolded] = useState<number[]>([])
   const [history, setHistory] = useState<Run[]>()
   const [loadError, setLoadError] = useState('')
   const { replace, navigate } = useNavigation()
@@ -68,13 +65,16 @@ export default function TaskHistory({
   const days = historyDays(records, day, today)
   const run = selected ? records.find((r) => r.id === selected) : records[0]
   const current = run && days.find((d) => d.key === day(run.createdAt))
-  const select = (runId: number) => replace(`tasks/${task.id}/history/${runId}`)
+  const select = (runId: number) => {
+    setFolded((ids) => ids.filter((id) => id !== runId))
+    replace(`tasks/${task.id}/history/${runId}`)
+  }
   const showUnread = () => {
     const target = records.find(isUnread)
     if (!target) return
+    select(target.id)
     if (target.id === selected)
       document.querySelector('[data-selected="true"] [data-result]')?.scrollIntoView({ block: 'nearest' })
-    else select(target.id)
   }
 
   return (
@@ -130,6 +130,10 @@ export default function TaskHistory({
             key={current.key}
             day={current}
             selected={selected}
+            folded={folded}
+            onToggle={(id) =>
+              setFolded((ids) => (ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id]))
+            }
             onSelect={select}
             refresh={refresh}
             historyReady={!loadError && records.filter(isUnread).length === task.unreadFailures}

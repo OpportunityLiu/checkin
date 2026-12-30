@@ -11,7 +11,7 @@ import {
 import { parseRoute, routeHash, type ListOptions } from './Routes'
 
 // Store only traversal metadata. Drafts and login sessions never enter browser history.
-type Entry = { index: number; scroll: number; parent?: 'list' | 'history' }
+type Entry = { index: number; scroll: number; parent?: 'list' | 'history'; logDay?: string }
 
 function useRouter() {
   const [route, setRoute] = useState(() => parseRoute(''))
@@ -120,7 +120,23 @@ function useRouter() {
     history.back()
   }
 
-  return { route, href, navigate, replace, updateList, close, finishTask, guard }
+  // The timeline has its own scrolling pane. A date survives changing row heights.
+  function rememberLogDay(day: string) {
+    current.current.logDay = day
+  }
+
+  return {
+    route,
+    href,
+    navigate,
+    replace,
+    updateList,
+    close,
+    finishTask,
+    guard,
+    rememberLogDay,
+    logDay: current.current.logDay,
+  }
 }
 
 const Navigation = createContext<ReturnType<typeof useRouter> | null>(null)

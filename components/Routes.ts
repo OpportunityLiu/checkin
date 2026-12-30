@@ -1,7 +1,7 @@
 export const filters = { all: '全部', active: '已启用', paused: '已暂停', alert: '待处理' }
 
 export type Filter = keyof typeof filters
-export type Tab = 'tasks' | 'templates'
+export type Tab = 'tasks' | 'templates' | 'logs'
 export type ListOptions = { query: string; filter: Filter }
 export type Route = ReturnType<typeof parseRoute>
 type View =
@@ -12,7 +12,7 @@ type View =
   | { kind: 'editor'; templateId?: number; duplicate?: boolean }
 
 function parsePath(path: string): View | undefined {
-  if (path === 'tasks' || path === 'templates') return { kind: 'list' }
+  if (path === 'tasks' || path === 'templates' || path === 'logs') return { kind: 'list' }
   if (path === 'tasks/new') return { kind: 'form' }
   if (path === 'templates/new') return { kind: 'editor' }
   const match = /^(tasks|templates)\/([1-9]\d*)\/(.+)$/.exec(path)
@@ -34,7 +34,7 @@ function parsePath(path: string): View | undefined {
 
 export function parseRoute(hash: string) {
   const [raw, search] = hash.replace(/^#\/?/, '').split('?')
-  const tab: Tab = raw.split('/')[0] === 'templates' ? 'templates' : 'tasks'
+  const tab: Tab = raw === 'logs' ? 'logs' : raw.split('/')[0] === 'templates' ? 'templates' : 'tasks'
   const view = parsePath(raw || 'tasks')
   const params = new URLSearchParams(search)
   const value = params.get('filter')
@@ -68,5 +68,5 @@ export function routeTitle({ tab, view }: Route, ready: boolean) {
       if (view.duplicate) return '复制模板'
       return view.templateId ? '编辑模板' : '新建模板'
   }
-  return tab === 'tasks' ? '签到任务' : '签到模板'
+  return tab === 'logs' ? '总日志' : tab === 'tasks' ? '签到任务' : '签到模板'
 }

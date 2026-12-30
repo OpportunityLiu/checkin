@@ -7,6 +7,7 @@ import {
   CodeXml,
   Layers3,
   ListChecks,
+  Logs,
   LoaderCircle,
   Moon,
   Sun,
@@ -69,6 +70,10 @@ export function Header({ tab, online, editing }: { tab: Tab; online?: boolean; e
             <NavLink to="templates" aria-current={tab === 'templates' ? 'page' : undefined}>
               <Layers3 size={17} />
               模板
+            </NavLink>
+            <NavLink to="logs" aria-current={tab === 'logs' ? 'page' : undefined}>
+              <Logs size={17} />
+              总日志
             </NavLink>
           </nav>
         )}

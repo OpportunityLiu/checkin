@@ -58,19 +58,19 @@
   font-size: 12px;
   padding-bottom: 2px;
 }
-.calendar [data-tone='success'] {
+:is(.calendar, .legend, .rail) [data-tone='success'] {
   --tone: var(--ok);
 }
-.calendar [data-tone='failed'] {
+:is(.calendar, .legend, .rail) [data-tone='failed'] {
   --tone: var(--danger);
 }
-.calendar [data-tone='attention'] {
+:is(.calendar, .legend, .rail) [data-tone='attention'] {
   --tone: var(--warn);
 }
-.calendar [data-tone='active'] {
+:is(.calendar, .legend, .rail) [data-tone='active'] {
   --tone: var(--accent);
 }
-.calendar [data-tone='cancelled'] {
+:is(.calendar, .legend, .rail) [data-tone='cancelled'] {
   --tone: var(--muted);
 }
 
@@ -158,13 +158,63 @@
   border-top: 1px solid #343b50;
 }
 .result {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: baseline;
-  column-gap: 10px;
-  padding: 6px 10px 6px 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
   background: #22283a;
   scroll-margin-top: 74px;
+}
+.result:has(.toggleLog:hover) {
+  background: #2b3248;
+}
+.toggleLog {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 10px 0 10px 10px;
+  min-width: 0;
+  outline-offset: -3px;
+}
+.chevron,
+.runTime {
+  color: var(--muted);
+}
+.toggleLog[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+}
+.taskName,
+.toggleLog[aria-expanded='false'] .message {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.taskName {
+  font-weight: 600;
+  font-size: 14px;
+}
+.runTime {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.run[data-aggregate='true'] .toggleLog {
+  grid-template-columns: auto 64px minmax(88px, 16%) minmax(100px, auto) minmax(0, 1fr);
+  gap: 14px;
+  padding: 13px 0 13px 14px;
+}
+.run[data-aggregate='true'] .result {
+  padding-right: 14px;
+}
+.run[data-aggregate='true'] .message {
+  color: #c7cfe3;
+}
+.run[data-aggregate='true'] .lines {
+  padding-left: 43px;
 }
 .run[data-selected='true'] .result {
   box-shadow: inset 3px 0 var(--accent);
@@ -181,7 +231,7 @@
 }
 .actions {
   gap: 2px;
-  min-width: 0;
+  flex: none;
 }
 .actions button,
 .actions a {
@@ -228,6 +278,26 @@
   border-radius: 6px;
 }
 
+@media (max-width: 850px) {
+  .run[data-aggregate='true'] .toggleLog {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 3px 9px;
+    padding: 10px 0 10px 9px;
+  }
+  .run[data-aggregate='true'] .message {
+    grid-column: 2 / -1;
+  }
+  .run[data-aggregate='true'] .message:empty {
+    display: none;
+  }
+  .run[data-aggregate='true'] .result {
+    padding-right: 6px;
+  }
+  .run[data-aggregate='true'] .lines {
+    padding-left: 12px;
+  }
+}
+
 @media (max-width: 540px) {
   .heading {
     font-size: 11px;
@@ -263,8 +333,46 @@
     gap: 3px;
   }
   .result {
-    padding: 5px 5px 5px 10px;
-    column-gap: 6px;
+    padding-right: 4px;
+    column-gap: 2px;
+  }
+  .toggleLog {
+    gap: 4px 6px;
+    padding-left: 6px;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .toggleLog .message {
+    grid-column: 2 / -1;
+  }
+  .toggleLog .message:empty {
+    display: none;
+  }
+  .run[data-aggregate='true'] .toggleLog {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-left: 6px;
+    gap: 4px 6px;
+  }
+  .run[data-aggregate='true'] .runTime {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 11px;
+  }
+  .run[data-aggregate='true'] .outcome {
+    grid-column: 2 / -1;
+  }
+  .run[data-aggregate='true'] .result {
+    align-items: flex-start;
+    padding-right: 3px;
+  }
+  .run[data-aggregate='true'] .actions {
+    margin-top: 6px;
+    max-width: 82px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .actions button,
+  .actions a {
+    padding: 0 4px;
   }
   .message,
   .outcome [data-status] {
@@ -279,5 +387,273 @@
   }
   .lines > div {
     gap: 9px;
+  }
+}
+
+.toolbar,
+.timeline,
+.dayTitle,
+.rail button {
+  display: flex;
+  align-items: center;
+}
+.toolbar {
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.toolbar h1 {
+  font-size: 25px;
+  margin: 0;
+  letter-spacing: -0.7px;
+}
+.zone {
+  font-size: 13px;
+  color: var(--muted);
+  margin-right: auto;
+}
+.toolbar .legend {
+  padding-right: 8px;
+}
+.timeline {
+  flex: 1;
+  min-height: 0;
+  gap: 18px;
+}
+.viewport {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  padding-right: 12px;
+  position: relative;
+}
+.group:not(:last-child) {
+  padding-bottom: 12px;
+}
+.dayTitle {
+  background: var(--bg);
+  gap: 10px;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.group:has(.run:nth-child(6), [aria-expanded='true']) .dayTitle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.group .dayTitle h2 {
+  font-size: 16px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.group[data-current='true'] .dayTitle h2 {
+  color: var(--accent);
+}
+.today {
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 2px 7px;
+}
+.unreadCount {
+  margin-left: auto;
+  color: var(--danger);
+}
+.noRuns {
+  background: var(--panel);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Each date has a full-width hit area around its small progress mark. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  height: min(100%, 750px);
+  width: 96px;
+  padding-block: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  isolation: isolate;
+  z-index: 2;
+}
+.rail button {
+  flex: 1 1 0;
+  min-height: 0;
+  border: 0;
+  padding: 0 14px 0 0;
+  background: none;
+  position: relative;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--muted);
+  --tone: var(--line);
+}
+.rail button[aria-pressed='true'] {
+  color: var(--fg);
+  font-weight: 650;
+}
+.tick {
+  background: var(--tone);
+  border-radius: 3px;
+  width: 14px;
+  height: 3px;
+  transition: width 0.14s;
+}
+.tickLabel {
+  opacity: 0;
+}
+.tickLabel span:last-child {
+  display: none;
+}
+.rail
+  button:is([data-mark='true'], [aria-pressed='true'], [aria-current], :focus-visible, :hover)
+  .tickLabel {
+  opacity: 1;
+}
+.rail button:is([data-mark='true'], [aria-current], :focus-visible, :hover) .tick {
+  width: 21px;
+}
+.rail button[aria-pressed='true'] .tick {
+  width: 31px;
+  height: 4px;
+}
+.rail button[aria-current]:not([data-tone]) .tick {
+  background: var(--muted);
+}
+.rail i {
+  position: absolute;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+}
+.tooltip {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  right: 100%;
+  z-index: 1;
+  padding: 6px 10px;
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 14px #11142e1c;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.rail button:enabled:is(:focus-visible, :hover) .tooltip {
+  display: block;
+}
+
+@media (max-width: 850px) {
+  .toolbar {
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .toolbar h1 {
+    font-size: 22px;
+  }
+  .toolbar .legend {
+    order: 1;
+    width: 100%;
+    justify-content: flex-start;
+    padding: 0;
+    column-gap: 10px;
+  }
+  .timeline {
+    gap: 6px;
+  }
+  .viewport {
+    padding-right: 5px;
+  }
+  .rail {
+    width: 74px;
+  }
+  .rail button {
+    gap: 4px;
+    padding-right: 10px;
+  }
+  .rail button[aria-pressed='true'] .tick {
+    width: 22px;
+  }
+}
+@media (max-width: 540px) {
+  .zone,
+  .toolbar .legend {
+    font-size: 11px;
+  }
+  .toolbar .legend {
+    column-gap: 8px;
+  }
+  .toolbar button {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .toolbar .legend i {
+    width: 7px;
+    height: 7px;
+  }
+  .dayTitle {
+    gap: 6px;
+    font-size: 11px;
+    padding: 9px 0;
+  }
+  .group .dayTitle h2 {
+    font-size: 14px;
+  }
+  .today {
+    padding: 1px 4px;
+    font-size: 11px;
+  }
+  .viewport {
+    padding-right: 0;
+    scrollbar-width: none;
+  }
+  .rail {
+    width: 50px;
+    font-size: 11px;
+  }
+  .tickLabel span:first-child {
+    display: none;
+  }
+  .tickLabel span:last-child {
+    display: inline;
+  }
+  .rail button[aria-pressed='true'] .tick {
+    width: 23px;
+  }
+  .tooltip {
+    white-space: normal;
+    width: max-content;
+    max-width: 220px;
+  }
+}
+@media (max-height: 620px) {
+  .rail button[data-mark] .tickLabel {
+    opacity: 0;
+  }
+  .rail button[aria-pressed='true'] .tickLabel {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .rail button:enabled:hover:not(:focus-visible) .tooltip {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tick {
+    transition: none;
   }
 }

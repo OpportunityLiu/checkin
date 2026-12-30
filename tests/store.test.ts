@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { blankSchedule, type SchedulePoint } from '../lib/types'
+import { blankSchedule, type Run, type SchedulePoint } from '../lib/types'
 import { Store } from '../lib/store'
 import { validateTask, validateTemplate } from '../lib/validation'
 import { handle } from '../lib/api'
@@ -111,6 +111,8 @@ test('旧版日志和追加日志均可查看，长文本、下载和列表摘�
   const list = await (await get('tasks/' + task.id + '/runs?summary=1')).json()
   assert.deepEqual(list[0].logs, [])
   assert.equal(list[0].message, '')
+  const previews = await (await get('runs')).json()
+  assert.deepEqual(previews, [{ ...list[0], message: result.slice(0, 255) + '…' }])
   const download = await get(url + '/logs')
   assert.match(download.headers.get('cache-control')!, /no-store/)
   const text = await download.text()
@@ -121,6 +123,57 @@ test('旧版日志和追加日志均可查看，长文本、下载和列表摘�
   assert.equal(db.db.prepare('SELECT * FROM run_logs WHERE runId=?').get(id), undefined)
   assert.equal((await get(url + '/logs')).status, 404)
   assert.equal((await get(url)).status, 404)
+})
+
+test('总日志按编号倒序汇总保留期内的运行，仅返回单行摘要，展开后仍能读取原文', async (t) => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { db, payload } = setup(t)
+  const origin = process.env.CHECKIN_ORIGIN || 'http://127.0.0.1:8924'
+  const get = async (): Promise<Run[]> => {
+    const req = new Request(origin + '/api/runs', { headers: { host: new URL(origin).host } })
+    const res = await handle(req, ['runs'], db)
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('cache-control')!, /no-store/)
+    return res.json()
+  }
+  assert.deepEqual(await get(), [])
+  db.acquire('worker')
+  const a = db.saveTask(payload)
+  const b = db.saveTask(payload)
+  const failed = db.manual(a.id)
+  db.claim('worker')
+  const long = '🧭'.repeat(256) + '尾部'
+  db.log(failed.id, '仅详情可见')
+  db.finish(failed.id, 'failed', long)
+  const first = await get()
+  assert.deepEqual(first, [{ ...db.run(failed.id), logs: [], message: '🧭'.repeat(255) + '…' }])
+  assert.equal(db.run(failed.id).message, long)
+  assert.equal(db.task(a.id).unreadFailures, 1)
+  db.review(a.id, [failed.id])
+  const other = db.manual(b.id)
+  db.claim('worker')
+  db.finish(other.id, 'success', '完成\r\n  多行结果')
+  const active = db.manual(a.id)
+  db.claim('worker')
+  db.log(active.id, '等待完成')
+  const all = await get()
+  assert.deepEqual(all, [
+    { ...db.run(active.id), logs: [] },
+    { ...db.run(other.id), message: '完成 多行结果' },
+    { ...first[0], reviewedAt: now },
+  ])
+  db.finish(active.id, 'already', '签'.repeat(256))
+  const cutoff = now - 30 * 86_400_000
+  const age = db.db.prepare('UPDATE runs SET createdAt=?,startedAt=?,endedAt=? WHERE id=?')
+  age.run(cutoff - 1, cutoff - 1, cutoff - 1, failed.id)
+  age.run(cutoff, cutoff, cutoff, other.id)
+  const retained = await get()
+  assert.deepEqual(
+    retained.map((r) => r.id),
+    [active.id, other.id],
+  )
+  assert.equal(retained[0].message, '签'.repeat(256))
 })
 
 test('同源批量确认只覆盖本次展示的失败，保留其他日期、其他任务和后来出现的失败', async (t) => {

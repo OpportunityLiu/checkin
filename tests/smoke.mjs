@@ -286,8 +286,18 @@ function seedHistory(taskId, days) {
   }
 }
 
-async function checkHistoryLayout(page) {
+async function captureHistoryPreview(page, name, target = page) {
   const preview = process.env.CHECKIN_PREVIEW_DIR
+  if (!preview) return
+  // Capture the final theme colors after the button transitions finish.
+  await page.evaluate(async () => {
+    const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition)
+    await Promise.allSettled(transitions.map((a) => a.finished))
+  })
+  await target.screenshot({ path: join(preview, name) })
+}
+
+async function checkHistoryLayout(page) {
   const dialog = await page.waitForSelector('dialog[open]')
   const desktop = page.viewport()
   for (const [width, theme] of [
@@ -300,17 +310,102 @@ async function checkHistoryLayout(page) {
       el.scrollTop = 0
     }, theme)
     assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), '运行记录不应横向溢出')
-    if (preview) {
-      // Capture the final theme colors after the button transitions finish.
-      await dialog.evaluate(async (el) => {
-        const transitions = el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition)
-        await Promise.allSettled(transitions.map((a) => a.finished))
-      })
-      const file = theme === 'dark' ? 'history-dark.png' : 'history-mobile.png'
-      await dialog.screenshot({ path: join(preview, file) })
-    }
+    await captureHistoryPreview(page, theme === 'dark' ? 'history-dark.png' : 'history-mobile.png', dialog)
   }
   await page.setViewport(desktop)
+}
+
+async function verifyTimeline(page, click, days, first, success) {
+  const tick = (i) => `nav[aria-label="日志日历"] [data-day="${days[i]}"]`
+  const section = (i) => `section[data-log-day="${days[i]}"]`
+  const active = async (i) => {
+    await page.waitForSelector(tick(i) + '[aria-pressed="true"]')
+    await page.waitForFunction(
+      (selector) => {
+        const viewport = document.querySelector('[data-log-scroll]').getBoundingClientRect()
+        const row = document.querySelector(selector)?.getBoundingClientRect()
+        return row && row.top >= viewport.top && row.bottom <= viewport.bottom + 1
+      },
+      {},
+      section(i) + ' [data-run-id]',
+    )
+  }
+  const reads = new Set()
+  const track = (request) => {
+    const match = /^\/api\/runs\/(\d+)$/.exec(new URL(request.url()).pathname)
+    if (match) reads.add(Number(match[1]))
+  }
+  page.on('request', track)
+  await click('nav a[href="#/logs"]')
+  await active(29)
+  assert.match(await page.title(), /总日志/)
+  assert.equal(route(page), '#/logs')
+  const dates = await page.$$eval('section[data-log-day]', (nodes) => nodes.map((el) => el.dataset.logDay))
+  assert.deepEqual(dates, [...dates].sort(), '总日志按日从旧到新排列')
+  assert.equal(dates.at(-1), days[29])
+  assert.ok(await page.$eval(section(29), (el) => el.textContent.includes('长日志')))
+  for (const [i, tone] of [
+    [24, 'cancelled'],
+    [25, 'attention'],
+    [27, 'failed'],
+    [28, 'success'],
+  ])
+    assert.ok(await page.$(tick(i) + `[data-tone="${tone}"]`), days[i])
+  assert.ok(await page.$(tick(28) + ' [data-unread]'))
+  assert.equal(await page.$('[data-toggle-log][aria-expanded="true"]'), null)
+
+  const desktop = page.viewport()
+  for (const [width, theme] of [
+    [desktop.width, 'dark'],
+    [375, 'light'],
+  ]) {
+    await page.setViewport({ ...desktop, width })
+    await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme)
+    await click(tick(29))
+    await active(29)
+    await page.mouse.move(1, 1)
+    assert.ok(await page.$eval('[data-log-scroll]', (el) => el.scrollWidth <= el.clientWidth + 1))
+    await captureHistoryPreview(page, theme === 'dark' ? 'logs-dark.png' : 'logs-mobile.png')
+  }
+  await page.setViewport(desktop)
+  await click(tick(11))
+  await active(11)
+  await page.$eval('[data-log-scroll]', (el) => el.scrollTo({ top: 0, behavior: 'instant' }))
+  await active(0)
+  assert.deepEqual([...reads], [], '滚动和跳转不应读取折叠行的日志明细')
+
+  const row = section(28) + ` [data-run-id="${success}"]`
+  const toggle = row + ' [data-toggle-log]'
+  await click(tick(28))
+  assert.match(await page.$eval(row, (el) => el.textContent), /签到完成，获得 10 积分/)
+  await click(toggle + '[aria-expanded="false"]')
+  await page.waitForSelector(toggle + '[aria-expanded="true"]')
+  await page.waitForFunction(
+    (s) => document.querySelector(s)?.innerText.includes('正在检查签到状态'),
+    {},
+    row,
+  )
+  assert.deepEqual([...reads], [success])
+  await click(toggle)
+  await page.waitForSelector(toggle + '[aria-expanded="false"]')
+  const failure = section(28) + ` [data-run-id="${first}"]`
+  await click(failure + ' [data-toggle-log]')
+  await page.waitForFunction(
+    (s) => document.querySelector(s)?.innerText.includes('检查签到入口 50'),
+    {},
+    failure,
+  )
+  await click(failure + ' [data-toggle-log]')
+  assert.ok(await page.$(failure + ' [data-unread]'), '未看到长日志底部应保留失败红点')
+  page.off('request', track)
+  await click(tick(11))
+  await active(11)
+  await click(section(11) + ' button[aria-label^="定位运行记录"]')
+  await page.waitForSelector('dialog[open]')
+  await page.goBack()
+  await active(11)
+  await page.goBack()
+  console.log('PASS: aggregate timeline, collapsed logs on demand, calendar jumps and scroll tracking')
 }
 
 async function verifyHistory(page, add, click) {
@@ -345,8 +440,17 @@ async function verifyHistory(page, add, click) {
   }
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector(unread(history))
+  await verifyTimeline(page, click, days, first, success)
+  await page.waitForSelector(unread(history))
   await click(history)
   await latestDay()
+  const toggle = article(success) + ' [data-toggle-log]'
+  await click(toggle + '[aria-expanded="true"]')
+  await page.waitForSelector(toggle + '[aria-expanded="false"]')
+  await page.waitForSelector(article(success) + ' time', { hidden: true })
+  assert.ok(await page.$(article(first) + ' time'), '折叠一条日志不应影响同一天的其他记录')
+  await click(toggle)
+  await page.waitForSelector(article(success) + ' time', { visible: true })
   const cells = await page.$$eval('dialog[open] button[data-day]', (nodes) =>
     nodes.map((el) => ({
       day: el.dataset.day,
@@ -451,6 +555,20 @@ async function verifyRetry(page, add, click) {
     assert.equal(second.retryOf, first.id)
     assert.equal(second.retryAt, second.endedAt + 120_000)
     assert.ok(runLines(second, 'stdout').some((l) => l.includes('来源 #' + first.id)))
+    await click('nav a[href="#/logs"]')
+    const log = (id) => `[data-log-scroll] [data-run-id="${id}"]`
+    await page.waitForSelector(log(first.id) + ' [data-unread]')
+    await click(log(first.id) + ' [data-toggle-log]')
+    await page.waitForFunction(
+      (s) => document.querySelector(s)?.innerText.includes('自动重试'),
+      {},
+      log(first.id),
+    )
+    await page.$eval(log(first.id), (el) => el.scrollIntoView({ block: 'center' }))
+    await page.waitForSelector(log(first.id) + ' [data-unread]', { hidden: true })
+    assert.ok(await page.$(log(second.id) + ' [data-unread]'), '展开并读完一条失败不应确认同日其他失败')
+    assert.equal((await state()).unreadFailures, 1)
+    await page.goBack()
     await click('a[title="重试测试"]')
     await page.waitForFunction(
       (at) => document.querySelector('dialog[open]')?.textContent.includes('第 2 次自动重试 ' + at),
@@ -669,7 +787,7 @@ async function verifyConsole(add, first, templateId) {
     assert.equal(await curve(), changed)
     await click('dialog[open] button[aria-label="关闭"]')
     await page.waitForSelector('dialog[open]', { hidden: true })
-    await click('nav a:last-child')
+    await click('nav a[href="#/templates"]')
     await page.waitForSelector('a[title="测试"]')
     assert.equal(route(page), '#/templates')
     const templates = await page.$eval('section[aria-label="模板列表"]', (el) => el.textContent)

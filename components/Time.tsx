@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 function formatters(timeZone: string) {
   const options: Intl.DateTimeFormatOptions = {
@@ -27,4 +27,14 @@ export function useTime() {
   const value = useContext(Time)
   if (!value) throw new Error('缺少服务端时区')
   return value
+}
+
+export function useToday() {
+  const { day } = useTime()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  return day(now)
 }

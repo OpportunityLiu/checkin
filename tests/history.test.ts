@@ -1,9 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historyDays } from '../lib/history'
+import { historyDays, timelineDays } from '../lib/history'
 import type { Run } from '../lib/types'
 
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format
+
+test('总日志逐任务取当日最终状态，按时间顺序展示每次尝试并独立保留未读失败', () => {
+  const run = (taskId: number, status: Run['status'], id: number) =>
+    ({ taskId, status, id, createdAt: Date.parse('2026-12-31T23:10Z') + id * 1000 }) as Run
+  const records = [run(2, 'success', 3), run(1, 'failed', 2), run(1, 'queued', 1)]
+  const days = () => timelineDays(records, day, '2027-01-01')
+  const yesterday = () => days().at(-2)!
+  assert.equal(yesterday().tone, 'failed')
+  assert.equal(days().at(-1)!.tone, undefined)
+  assert.deepEqual(days().at(-1)!.records, [])
+  records.unshift(run(1, 'already', 4))
+  assert.equal(yesterday().tone, 'success')
+  assert.equal(yesterday().unread, 1)
+  records.unshift(run(3, 'cancelled', 5))
+  assert.equal(yesterday().tone, 'cancelled')
+  records.unshift(run(4, 'running', 6))
+  assert.equal(yesterday().tone, 'active')
+  records.unshift(run(2, 'manual_required', 7))
+  assert.equal(yesterday().tone, 'attention')
+  assert.deepEqual(
+    yesterday().records.map((r) => r.id),
+    [1, 2, 3, 4, 5, 6, 7],
+  )
+})
 
 test('日历在夏令时和跨年时仍按服务端日期对齐，周一为第一列', () => {
   for (const [start, end] of [

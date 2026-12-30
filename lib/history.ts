@@ -4,7 +4,10 @@ export function isUnread(run: Run) {
   return run.status === 'failed' && run.reviewedAt == null
 }
 
-export function dayTone(run: Run) {
+const priority = ['failed', 'attention', 'active', 'cancelled', 'success'] as const
+type Tone = (typeof priority)[number]
+
+export function dayTone(run: Run): Tone {
   switch (run.status) {
     case 'already':
     case 'success':
@@ -54,3 +57,22 @@ export function historyDays(runs: Run[], dayOf: (at: number) => string, today: s
 }
 
 export type HistoryDay = ReturnType<typeof historyDays>[number]
+
+// The API supplies newest-first records. Only the last result of each task
+// counts towards the date's color. Unread failures span all attempts.
+export function timelineDays(runs: Run[], dayOf: (at: number) => string, today: string) {
+  return historyDays(runs, dayOf, today).map((day) => {
+    const seen = new Set<number>()
+    const tones = new Set<Tone>()
+    for (const run of day.records) {
+      if (seen.has(run.taskId)) continue
+      seen.add(run.taskId)
+      tones.add(dayTone(run))
+    }
+    return {
+      ...day,
+      records: day.records.reverse(),
+      tone: priority.find((tone) => tones.has(tone)),
+    }
+  })
+}

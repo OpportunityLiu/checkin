@@ -12,6 +12,7 @@ import { TaskTable, TemplateTable } from '@/components/Dashboard'
 import { errorOf, isBusy, request, togglePayload, useSnapshot } from '@/components/DashboardData'
 import TaskForm from '@/components/TaskForm'
 import TaskHistory from '@/components/TaskHistory'
+import LogTimeline from '@/components/LogTimeline'
 import LoginDialog, { rememberLogin, resumeLogin, type LoginSession } from '@/components/LoginDialog'
 import s from '@/components/Dashboard.module.css'
 
@@ -166,7 +167,7 @@ function Dashboard() {
           onCancel={() => close()}
         />
       ) : (
-        <main className={s.main}>
+        <main className={s.main} data-logs={tab === 'logs'}>
           {missing && (
             <ErrorNote>
               {view.kind === 'login' ? '此标签页没有可恢复的登录窗口。' : '该任务或模板已不存在。'}
@@ -196,7 +197,9 @@ function Dashboard() {
             </div>
           )}
           {state &&
-            (tab === 'tasks' ? (
+            (tab === 'logs' ? (
+              <LogTimeline snapshot={state} refresh={refresh} />
+            ) : tab === 'tasks' ? (
               <TaskTable
                 snapshot={state}
                 latest={latest}

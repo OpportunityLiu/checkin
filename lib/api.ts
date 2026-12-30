@@ -140,6 +140,7 @@ export async function handle(req: Request, path: string[], override?: Store) {
     if (path.length === 1) {
       if (method === 'GET' && area === 'events') return events(store, req.signal)
       if (method === 'GET' && area === 'state') return json(store.snapshot(summary))
+      if (method === 'GET' && area === 'runs') return json(store.runSummaries())
       if (method === 'POST' && area === 'tasks') return json(store.saveTask(await data(req)), 201)
       if (method === 'POST' && area === 'templates') return json(store.saveTemplate(await data(req)), 201)
     }
