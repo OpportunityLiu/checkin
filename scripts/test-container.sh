@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 image="${1:-checkin:local}"
 ./tests/image-tags.sh
+./tests/split-smoke.sh "$image"
 run_checkin_test() {
   docker run --rm --network none --shm-size 512m \
     --cap-drop ALL --cap-add SYS_CHROOT \

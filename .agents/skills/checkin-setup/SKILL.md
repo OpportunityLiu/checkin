@@ -28,12 +28,19 @@ curl -fsS 'http://127.0.0.1:8924/api/state?summary=1' |
   python3 -c 'import json,sys; s=json.load(sys.stdin); print("workerOnline",s["workerOnline"],"timeZone",s["timeZone"],"tasks",len(s["tasks"])); sys.exit(s["workerOnline"] is not True)'
 ```
 
+## Web 与 Worker 分离部署
+
+- 默认镜像无参数或 `command: ["all"]` 同时运行两端。需要两个容器时，改用 `deploy/compose.split.example.yml`，后续命令也使用该文件。Web 设 `command: ["web"]`，Worker 设 `command: ["worker"]`。只给 Web 设置 `CHECKIN_ORIGIN` 和端口映射，代理上游用宿主机回环地址或同网络的 `web:3000`。
+- 两端可以使用独立网络，必须在同一主机使用同一镜像版本、同一时区和同一可读写的本地 `/data` 卷。SQLite 和桌面、粘贴所用的 Unix 套接字都在这个卷内。Worker 保留示例中的 Chromium 沙箱和共享内存配置，不开放端口。
+- 切换前停掉旧服务，备份并沿用原项目名和数据挂载。确保旧服务不会自动启动，避免重复执行器。升级、备份和回滚都要同时处理两端，回退旧版时还原对应的启动命令。分别检查两个服务状态及实际版本，确认控制台显示执行器在线。
+
 ## 入口和故障定位
 
 - 远程入口用 HTTPS 和统一认证保护整个站点。将 `CHECKIN_ORIGIN` 设为实际外部来源，例如 `https://checkin.example.com`，含非默认端口，不含路径。宿主机代理可连 `127.0.0.1:8924`，独立容器可在隔离网络访问 `checkin:3000`。避免暴露未认证的后端和 VNC 端口。
 - 仅改端口时保留现有镜像版本，注意示例的 `pull_policy: always` 会拉取镜像。已有配置若写死了端口，设置 `CHECKIN_PORT` 无效。应在原管理工具中修改映射，例如 `127.0.0.1:9200:3000`，同步调整宿主机代理上游。外部网址未变时保留原来的外部来源。
 - 代理保留浏览器的 Host、Origin 和发给应用的 If-Match。检查访客无法读取页面和 API，管理员能保存变更。403 先核对浏览器来源与配置。实时更新卡住时检查 `/api/events` 是否被缓冲。手动登录无法连接时检查 `/api/runs/{id}/desktop` 的认证和 WebSocket 升级。
 - 执行器离线时看 `docker compose -f compose.example.yml logs --tail 100 checkin`，只摘录必要的脱敏错误。检查是否有第二个 Worker、数据目录权限和原密钥。使用目录挂载时需允许容器用户 1000:1000 读写。浏览器启动失败时检查 seccomp 文件、宿主机用户命名空间和共享内存，保留示例的沙箱设置。
+- 分离部署时看 `docker compose -f compose.split.example.yml logs --tail 100 worker`。登录窗口会先出现，入口页等待 30 秒只记录提醒，网络错误后用户可以在窗口中刷新。按日志区分虚拟显示、浏览器、桌面连接和网页加载问题。
 
 ## 配置任务
 

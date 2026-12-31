@@ -11,6 +11,8 @@ import type { Browser, Page } from 'puppeteer-core'
 import { pasteSocket } from '../lib/desktop'
 import { MAX_PASTE_LENGTH } from '../lib/types'
 import { guardNavigation, launch, type BrowserInput, type Result } from './browser'
+import { loadLoginPage, loginError } from './login-page'
+import type { Emit } from './logging'
 
 // Insert text directly in Chromium. VNC's legacy clipboard can lose Unicode
 // characters and would leave a second copy on the X11 display.
@@ -63,7 +65,15 @@ export async function interactiveLogin(
   socketPath: string,
   end: Promise<'finish' | 'stop'>,
 ): Promise<Result> {
-  const dir = await mkdtemp(join(tmpdir(), 'checkin-display-'))
+  const log: Emit = (message, level = 'INFO') => process.send?.({ kind: 'log', level, message })
+  function failure(message: string): Result {
+    log(message, 'ERROR')
+    return { status: 'failed', message }
+  }
+  let stage = '准备虚拟显示'
+  const navigation = new AbortController()
+  void end.then(() => navigation.abort())
+  let dir: string | undefined
   let x: ChildProcess | undefined
   let viewer: ChildProcess | undefined
   let browser: Browser | undefined
@@ -74,7 +84,7 @@ export async function interactiveLogin(
       // inetd mode gives this one connection to x11vnc. No TCP listener, clipboard
       // sync, screen recording, external commands or sharing between viewers.
       viewer?.kill()
-      viewer = spawn(
+      const next = spawn(
         'x11vnc',
         [
           '-inetd',
@@ -93,25 +103,33 @@ export async function interactiveLogin(
         ],
         { stdio: [socket, socket, 'ignore'] },
       )
-      viewer.on('error', () => {})
+      viewer = next
+      next.on('error', (error) => {
+        if (!closing && viewer === next) log('启动远程桌面（x11vnc）失败 · ' + loginError(error), 'ERROR')
+      })
+      next.on('exit', (code) => {
+        if (!closing && viewer === next && code)
+          log('远程桌面连接已断开 · x11vnc 退出码 ' + code + '，可重新连接', 'WARN')
+      })
     }
     socket.destroy()
   })
-  function log(message: string) {
-    process.send?.({ kind: 'log', level: 'INFO', message })
-  }
   try {
+    log('正在准备手动登录窗口')
+    dir = await mkdtemp(join(tmpdir(), 'checkin-display-'))
     const display = randomInt(100, 10000)
     const authority = join(dir, 'Xauthority')
     process.env.DISPLAY = ':' + display
     process.env.XAUTHORITY = authority
     await writeFile(authority, '', { mode: 0o600 })
+    stage = '虚拟显示授权（xauth）'
     const auth = spawnSync('xauth', ['-q', '-f', authority], {
       input: 'add :' + display + ' . ' + randomBytes(16).toString('hex') + '\n',
       timeout: 3000,
     })
-    if (auth.status !== 0) throw Error('Xauth')
-    log('正在准备手动登录窗口')
+    if (auth.error) throw auth.error
+    if (auth.status !== 0) return failure(stage + '失败 · 退出码 ' + (auth.status ?? auth.signal))
+    stage = '启动虚拟显示（Xvfb）'
     x = spawn(
       'Xvfb',
       [
@@ -128,23 +146,29 @@ export async function interactiveLogin(
       { stdio: 'ignore' },
     )
     const displayClosed = once(x, 'exit').then(
-      () => 'closed' as const,
-      () => 'closed' as const,
+      () => 'display-closed' as const,
+      () => 'display-closed' as const,
     )
     for (let i = 0; !existsSync('/tmp/.X11-unix/X' + display); i++) {
-      if (i >= 100 || !x.pid || x.exitCode !== null) throw Error('Xvfb')
+      if (!x.pid || x.exitCode !== null || x.signalCode) return failure(stage + '失败 · 进程未启动或提前退出')
+      if (i >= 100) return failure(stage + '失败 · 等待显示服务超时（5 秒）')
       await sleep(50)
     }
 
+    stage = '启动浏览器'
+    log('虚拟显示已就绪，正在启动浏览器')
     browser = await launch(input.profileDir, true)
     const processId = browser.process()?.pid
     if (processId) process.send?.({ kind: 'browser', pid: processId })
-    const disconnected = new Promise<'closed'>((resolve) =>
-      browser!.once('disconnected', () => resolve('closed')),
+    const disconnected = new Promise<'browser-closed'>((resolve) =>
+      browser!.once('disconnected', () => resolve('browser-closed')),
     )
+    stage = '初始化浏览器标签页'
+    log('浏览器已启动，正在准备远程桌面')
     const page = (await browser.pages())[0] ?? (await browser.newPage())
     const origin = new URL(input.template.url).origin
-    const blocked = await guardNavigation(page, origin)
+    const blocked = Promise.withResolvers<'blocked'>()
+    await guardNavigation(page, origin, () => blocked.resolve('blocked'))
     const session = await page.createCDPSession()
     await session.send('Browser.setDownloadBehavior', { behavior: 'deny' })
     await session.detach()
@@ -157,14 +181,10 @@ export async function interactiveLogin(
       }
     })
     await page.bringToFront()
-    const closed: Result = { status: 'unconfirmed', message: '手动登录窗口已关闭，请核对登录状态' }
-    const action = Promise.race([end, disconnected, displayClosed])
-    // Stop promptly even if the site hasn't sent its first response yet.
-    const loading = page.goto(input.template.url, { waitUntil: 'domcontentloaded', timeout: 30000 })
-    if ((await Promise.race([loading.then(() => 'loaded'), action])) !== 'loaded') return closed
-    if (blocked()) return { status: 'failed', message: '入口跳转到了其他站点，已停止' }
+    stage = '启动远程桌面连接'
     server.listen(socketPath)
     await once(server, 'listening')
+    stage = '启动剪贴板服务'
     paste = createPasteServer(
       page,
       origin,
@@ -172,23 +192,41 @@ export async function interactiveLogin(
     )
     paste.listen(pasteSocket(socketPath))
     await once(paste, 'listening')
-    process.send?.({ kind: 'ready' })
-    log('已打开站点，请在窗口内登录，完成后保存并退出')
+
+    // Expose only a guarded browser with both local sockets listening. Never
+    // gate desktop access, saving or cancellation on a network response.
+    const action = Promise.race([end, disconnected, displayClosed, blocked.promise])
+    if (!navigation.signal.aborted) {
+      process.send?.({ kind: 'ready' })
+      log('远程桌面已就绪，正在加载入口页')
+      void loadLoginPage(page, input.template.url, navigation.signal, log)
+    }
     const reason = await action
     closing = true
+    navigation.abort()
+    if (reason === 'blocked') return failure('登录页面跳转到了其他站点，已停止')
+    if (reason === 'display-closed') return failure('虚拟显示服务（Xvfb）意外退出')
+    if (reason === 'browser-closed') {
+      log('浏览器连接已断开，未收到保存请求', 'WARN')
+      return { status: 'unconfirmed', message: '手动登录窗口已关闭，请核对登录状态' }
+    }
+    if (reason === 'stop') return { status: 'cancelled', message: '已停止手动登录' }
+    stage = '保存浏览器资料'
     server.close()
     await stop(viewer)
-    if (reason !== 'finish') return closed
     await browser.close()
     browser = undefined
     return { status: 'success', message: '浏览器资料已保存，请运行任务验证登录状态' }
+  } catch (error) {
+    return failure(stage + '失败 · ' + loginError(error))
   } finally {
     closing = true
+    navigation.abort()
     if (paste?.listening) paste.close()
     if (server.listening) server.close()
     await stop(viewer)
     await browser?.close().catch(() => {})
     await stop(x)
-    await rm(dir, { recursive: true, force: true })
+    if (dir) await rm(dir, { recursive: true, force: true })
   }
 }

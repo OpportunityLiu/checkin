@@ -18,14 +18,18 @@ const { origin, call } = proxy
 const timeZone = 'Australia/Adelaide'
 const paths = []
 const pasteSamples = [' clip-key-中文🧪!@#$% ', 'clip-button-尾部+&=🔵 ']
-let stall = false
-const fixture = createServer((req, res) => {
-  if (stall && req.url === '/') {
-    paths.push('stalled')
-    return
-  }
+let stall
+let redirect
+const errorPath = '/error?ticket=private-navigation-marker'
+const fixture = createServer(async (req, res) => {
   paths.push(req.url)
+  if (req.url === errorPath) return res.destroy()
   if (req.url !== '/') return res.writeHead(204).end()
+  if (redirect) return res.writeHead(302, { Location: redirect }).end()
+  if (stall) {
+    await stall.promise
+    if (res.destroyed) return
+  }
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.end(`<!doctype html><body>Press G to select green
@@ -63,7 +67,7 @@ const output = []
 async function start() {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
-  child = spawn(process.execPath, ['scripts/start.mjs'], {
+  child = spawn('./scripts/entrypoint.sh', ['all'], {
     env: { ...process.env, TZ: timeZone, CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -107,11 +111,15 @@ async function until(label, check, timeout = 30000) {
   throw new Error('超时 ' + label)
 }
 const latest = async (id) => (await call('state')).runs.find((r) => r.id === id)
-const ended = (id) =>
-  until('等待运行结束 #' + id, async () => {
-    const run = await latest(id)
-    return run?.endedAt && run
-  })
+const ended = (id, timeout) =>
+  until(
+    '等待运行结束 #' + id,
+    async () => {
+      const run = await latest(id)
+      return run?.endedAt && run
+    },
+    timeout,
+  )
 function desktopStopped() {
   return !readdirSync('/proc').some((pid) => {
     if (!/^\d+$/.test(pid)) return false
@@ -146,6 +154,7 @@ async function exerciseUI(task) {
   const started = page.waitForResponse(
     (r) => r.url() === origin + '/api/tasks/' + task.id + '/login' && r.request().method() === 'POST',
   )
+  stall = Promise.withResolvers()
   await startLogin.click()
   const response = await started
   assert.equal(response.status(), 202)
@@ -153,10 +162,15 @@ async function exerciseUI(task) {
   assert.equal(run.trigger, 'login')
   const dialog = 'dialog[open][aria-label="手动登录"]'
   const target = dialog + ' [data-desktop="connected"] canvas'
+  await until('入口请求到达', () => paths.includes('/'))
   await page.waitForSelector(target, { visible: true })
-  await until('加载模拟首页', () => paths.includes('/ready'))
   const active = await latest(run.id)
   assert.ok(active.loginReady)
+  assert.ok(!paths.includes('/ready'))
+  stall.resolve()
+  stall = undefined
+  await until('加载模拟首页', () => paths.includes('/ready'))
+  console.log('PASS: noVNC connects before the login page sends its first response')
   const deadline = new Intl.DateTimeFormat('zh-CN', {
     timeZone,
     timeStyle: 'medium',
@@ -306,14 +320,7 @@ async function rejected(id, token, browserOrigin = origin) {
     socket.terminate()
   }
 }
-async function exerciseBoundary(task, previousToken) {
-  const { run, token } = await call('tasks/' + task.id + '/login', {})
-  await until('第二次手动登录就绪', async () => (await latest(run.id))?.loginReady)
-  const unauthenticated = desktop(run.id, origin, false)
-  await assert.rejects(once(unauthenticated, 'open'), /Unexpected server response: 401/)
-  await rejected(run.id, token, 'https://different.invalid')
-  await rejected(run.id, previousToken)
-  await rejected(run.id, undefined)
+async function connectAndCancel(run, token) {
   const socket = desktop(run.id)
   try {
     const firstFrame = once(socket, 'message', { signal: AbortSignal.timeout(8000) })
@@ -328,6 +335,16 @@ async function exerciseBoundary(task, previousToken) {
   } finally {
     socket.terminate()
   }
+}
+async function exerciseBoundary(task, previousToken) {
+  const { run, token } = await call('tasks/' + task.id + '/login', {})
+  await until('第二次手动登录就绪', async () => (await latest(run.id))?.loginReady)
+  const unauthenticated = desktop(run.id, origin, false)
+  await assert.rejects(once(unauthenticated, 'open'), /Unexpected server response: 401/)
+  await rejected(run.id, token, 'https://different.invalid')
+  await rejected(run.id, previousToken)
+  await rejected(run.id, undefined)
+  await connectAndCancel(run, token)
   await rejected(run.id, token)
   await until('取消后回收登录桌面', desktopStopped, 5000)
   assert.ok(!JSON.stringify(await call('state')).includes(token))
@@ -337,25 +354,55 @@ async function exerciseBoundary(task, previousToken) {
   )
 }
 
-async function cancelWhileLoading(task) {
-  stall = true
-  const { run } = await call('tasks/' + task.id + '/login', {})
-  await until('等待模拟网站开始加载', () => paths.includes('stalled'))
-  assert.equal((await latest(run.id)).loginReady, false)
-  await call('runs/' + run.id + '/cancel', {})
-  assert.equal((await ended(run.id)).status, 'cancelled')
+async function exitWhileLoading(task, save) {
+  stall = Promise.withResolvers()
+  const start = paths.length
+  const { run, token } = await call('tasks/' + task.id + '/login', {})
+  await until('等待模拟网站开始加载', () => paths.slice(start).includes('/'))
+  await until('入口未响应时桌面仍就绪', async () => (await latest(run.id)).loginReady)
+  if (save) await call('runs/' + run.id + '/finish-login', { token })
+  else await call('runs/' + run.id + '/cancel', {})
+  const result = await ended(run.id, 8000)
+  assert.equal(result.status, save ? 'success' : 'cancelled')
+  assert.ok(!result.logs.some((l) => /net::ERR_|Target closed/.test(l.message)))
+  stall.resolve()
+  stall = undefined
   assert.ok(desktopStopped())
   assert.ok(!readdirSync(tmpdir()).some((name) => name.startsWith('checkin-display-')))
   assert.ok(!readdirSync(dir).some((name) => name.endsWith('.sock')))
   assert.equal((await call('state')).workerOnline, true)
-  console.log('PASS: cancelling a pending navigation releases the browser and display')
+  console.log('PASS: pending navigation releases the browser and display on', save ? 'save' : 'cancel')
+}
+
+async function navigationFailures(task) {
+  const login = () => call('tasks/' + task.id + '/login', {})
+  redirect = errorPath
+  const { run, token } = await login()
+  await until('入口页网络错误已记录', async () =>
+    (await latest(run.id)).logs.some((line) => /\[WARN\].*入口页.*net::ERR_/.test(line.message)),
+  )
+  assert.ok((await latest(run.id)).loginReady)
+  await connectAndCancel(run, token)
+
+  redirect = origin + errorPath
+  const blocked = await ended((await login()).run.id)
+  assert.equal(blocked.status, 'failed')
+  assert.match(blocked.message, /其他站点/)
+  const history = JSON.stringify(await call('tasks/' + task.id + '/runs'))
+  for (const value of ['private-navigation-marker', 'http://127.0.0.1:', token]) {
+    assert.ok(!history.includes(value))
+    assert.ok(!output.join('').includes(value))
+  }
+  console.log('PASS: network failures keep the desktop available, foreign redirects stop, logs omit URLs')
 }
 
 try {
   const task = await start()
   const previousToken = await exerciseUI(task)
   await exerciseBoundary(task, previousToken)
-  await cancelWhileLoading(task)
+  await exitWhileLoading(task, false)
+  await exitWhileLoading(task, true)
+  await navigationFailures(task)
 } catch (error) {
   console.error(
     output

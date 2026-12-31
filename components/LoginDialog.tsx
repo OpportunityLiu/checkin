@@ -307,7 +307,7 @@ export default function LoginDialog({
         ) : (
           <>
             <p className={s.hint}>
-              仅登录，不执行签到。占用浏览器期间，其他任务排队等待。
+              浏览器会先显示，页面加载后请核对域名再登录。期间其他任务排队等待。
               <br />
               启动后 10 分钟自动结束{run.startedAt && `（${timeZone} ${clock(run.startedAt + 600000)}）`}
               。提前结束也可能保留已写入的资料。

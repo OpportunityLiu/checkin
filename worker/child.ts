@@ -11,7 +11,7 @@ process.once('message', async (input: BrowserInput & { loginSocket?: string }) =
     const end = new Promise<'stop' | 'finish'>((resolve) => process.once('message', resolve))
     const result = await interactiveLogin(input, input.loginSocket, end).catch((): Result => ({
       status: 'failed',
-      message: '无法启动手动登录，请检查浏览器与虚拟显示服务',
+      message: '手动登录进程异常，请查看本次运行日志',
     }))
     return done(result)
   }

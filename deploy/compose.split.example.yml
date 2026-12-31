@@ -1,0 +1,44 @@
+name: checkin
+
+x-common: &common
+  image: ghcr.io/opportunityliu/checkin:latest
+  pull_policy: always
+  restart: unless-stopped
+  stop_grace_period: 20s
+  volumes:
+    - checkin-data:/data
+  cap_drop:
+    - ALL
+
+services:
+  web:
+    <<: *common
+    command: ["web"]
+    ports:
+      - "127.0.0.1:${CHECKIN_PORT:-8924}:3000"
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      CHECKIN_ORIGIN: "${CHECKIN_ORIGIN:-http://127.0.0.1:${CHECKIN_PORT:-8924}}"
+    security_opt:
+      - no-new-privileges:true
+    networks: [frontend]
+
+  worker:
+    <<: *common
+    command: ["worker"]
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+    shm_size: 512m
+    cap_add:
+      - SYS_CHROOT
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./chromium-seccomp.json
+    networks: [browser]
+
+networks:
+  frontend:
+  browser:
+
+volumes:
+  checkin-data:

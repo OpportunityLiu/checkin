@@ -37,7 +37,8 @@ COPY --from=build /app/public ./public
 COPY lib ./lib
 COPY worker ./worker
 COPY scripts/start.mjs scripts/server.ts ./scripts/
+COPY --chmod=755 scripts/entrypoint.sh ./scripts/
 COPY package.json tsconfig.json ./
 EXPOSE 3000
-ENTRYPOINT ["/usr/bin/tini","--"]
-CMD ["node","scripts/start.mjs"]
+ENTRYPOINT ["/usr/bin/tini","--","/app/scripts/entrypoint.sh"]
+CMD ["all"]

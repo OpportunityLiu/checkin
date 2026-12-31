@@ -38,8 +38,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate Compose example
-        run: docker compose -f deploy/compose.example.yml config --quiet
+      - name: Validate Compose examples
+        run: |
+          docker compose -f deploy/compose.example.yml config --quiet
+          docker compose -f deploy/compose.split.example.yml config --quiet
 
       - name: Build native production image
         run: |

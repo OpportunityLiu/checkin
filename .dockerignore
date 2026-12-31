@@ -17,6 +17,7 @@
 !scripts/
 !scripts/monaco.mjs
 !scripts/start.mjs
+!scripts/entrypoint.sh
 !scripts/server.ts
 **/.env*
 **/*.env

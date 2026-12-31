@@ -51,8 +51,12 @@ function pageUrl(raw: string) {
 
 // Guard normal page navigation. Scripts are trusted administrator code. Passing
 // a live Puppeteer page to a vm context does not provide a security sandbox.
-export async function guardNavigation(page: Page, origin: string) {
+export async function guardNavigation(page: Page, origin: string, onMainBlocked?: () => void) {
   let blocked = false
+  function blockMain() {
+    blocked = true
+    onMainBlocked?.()
+  }
   function allowed(raw: string) {
     try {
       return pageUrl(raw).origin === origin
@@ -65,13 +69,13 @@ export async function guardNavigation(page: Page, origin: string) {
     if (request.isInterceptResolutionHandled()) return
     const main = !request.frame() || request.frame() === page.mainFrame()
     const reject = request.isNavigationRequest() && main && !allowed(request.url())
-    if (reject) blocked = true
+    if (reject) blockMain()
     void (reject ? request.abort() : request.continue()).catch(() => {})
   })
   page.on('framenavigated', (frame) => {
     // Leave Chromium's internal network-error page to page.goto's HTTP error.
     if (frame === page.mainFrame() && !frame.url().startsWith('chrome-error:') && !allowed(frame.url()))
-      blocked = true
+      blockMain()
   })
   page.on('popup', (popup) => {
     blocked = true

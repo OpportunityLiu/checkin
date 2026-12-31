@@ -1,12 +1,9 @@
 import { spawn } from 'node:child_process'
 
 process.umask(0o077)
-const web = spawn(process.execPath, ['--import', 'tsx', 'scripts/server.ts', '--container'], {
-  stdio: 'inherit',
-})
-const worker = spawn(process.execPath, ['--import', 'tsx', 'worker/main.ts'], {
-  stdio: 'inherit',
-})
+const start = (role) => spawn('sh', ['scripts/entrypoint.sh', role], { stdio: 'inherit' })
+const web = start('web')
+const worker = start('worker')
 let stopping = false
 function stop(code) {
   if (stopping) return
