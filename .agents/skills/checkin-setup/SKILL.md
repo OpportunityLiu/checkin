@@ -11,7 +11,7 @@ description: 安装、升级和配置 OpportunityLiu/checkin 浏览器签到服�
 
 1. 确认 Docker 主机为 Linux amd64 或 arm64，并已安装 Compose。两种架构共用镜像标签，按主机架构自动拉取。固定旧标签时先用 `docker buildx imagetools inspect` 检查它是否包含目标平台。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
 2. 默认镜像为 `ghcr.io/opportunityliu/checkin:latest`，单实例，命名卷持久化到 `/data`。检查项目名 `checkin` 和本机端口 8924 是否冲突。要更改端口，在 `deploy/.env` 设 `CHECKIN_PORT`。按需参考 `deploy/.env.example`，保留已有配置。
-3. 在 `deploy/.env` 中用 `TZ` 设置服务和任务浏览器共用的 IANA 时区，默认 `Asia/Shanghai`。Web 和 Worker 必须使用同一时区。更换时区后，已有时间点保留当地日期和时分秒，已错过的触发点不补跑。用 `LOCALE` 单独设置手动操作和自动任务的浏览器语言，默认 `zh-CN`，接受 `en-US` 等 BCP 47 标签。分离部署时只需给 Worker 设置 `LOCALE`。
+3. 在 `deploy/.env` 中用 `TZ` 设置服务的 IANA 时区，默认 `Asia/Shanghai`。Web 和 Worker 必须使用同一时区。更换时区后，已有时间点保留当地日期和时分秒，已错过的触发点不补跑。CloakBrowser 继承进程环境，启动时使用浏览器默认的语言和时区。指定本地 Linux Chromium 时，可用 `LOCALE` 设置语言，默认 `zh-CN`。
 4. 新装和升级前确认服务已配置 `CLOAKBROWSER_LICENSE_KEY`。可在本机私有的 `deploy/.env` 中填写[免费密钥](https://cloakbrowser.dev/free)。已有 Compose 需要向单容器或分离部署的 Worker 传入同名变量。只检查是否配置，避免将密钥或展开后的配置打印到日志。
 5. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
 

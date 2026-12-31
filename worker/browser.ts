@@ -3,9 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { launchPersistentContext } from 'cloakbrowser/puppeteer'
 import type { Browser, Page } from 'puppeteer-core'
-import { timeZone } from '../lib/timezone'
 import type { Outcome, Template } from '../lib/types'
-import { browserLocale } from './locale'
 import { describeError, type Emit } from './logging'
 import { compileTemplate, createScriptRuntime, scriptRedactor } from './script-runtime'
 
@@ -122,8 +120,6 @@ export async function launch(profileDir: string, interactive = false) {
   }
   return launchPersistentContext({
     userDataDir: profileDir,
-    locale: browserLocale,
-    timezone: timeZone,
     headless: !interactive,
     args: interactive
       ? ['--window-position=0,0', '--window-size=1280,800', '--kiosk', '--disable-save-password-bubble']

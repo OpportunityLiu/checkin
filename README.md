@@ -230,12 +230,12 @@ return state.done
 
 ## 服务时区
 
-手动操作、手动运行和定时任务启动的浏览器共用以下配置。使用 Compose 示例时，在 `deploy/.env` 中设置。
+使用 Compose 示例时，在 `deploy/.env` 中设置以下变量。手动操作、手动运行和定时任务启动 CloakBrowser 时都使用浏览器默认的语言和时区，Checkin 不传入 `locale` 或 `timezone` 启动参数。
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `TZ` | `Asia/Shanghai` | 浏览器、调度、跨日判断、控制台、手动操作截止时间和日志共用的时区。使用 IANA 名称，例如 `America/New_York` 或 `UTC`。 |
-| `LOCALE` | `zh-CN` | 浏览器语言及网页内日期、数字等的默认格式。使用 BCP 47 标签，例如 `en-US` 或 `ja-JP`。语言和时区可以独立设置，不影响 Checkin 控制台语言。 |
+| `TZ` | `Asia/Shanghai` | 调度、跨日判断、控制台、手动操作截止时间和日志共用的时区。使用 IANA 名称，例如 `America/New_York` 或 `UTC`。浏览器进程也会继承该环境变量。 |
+| `LOCALE` | `zh-CN` | 指定本地 Linux Chromium 时，Worker 用它设置进程的 `LANG`。使用 BCP 47 标签，例如 `en-US` 或 `ja-JP`。 |
 
 等队列空闲后，在 `deploy/` 运行 `docker compose -f compose.example.yml up -d` 重新创建容器。分离部署使用 `compose.split.example.yml`。Web 和 Worker 的 `TZ` 必须一致，`LOCALE` 只需配置在 Worker。源码部署修改环境变量后重启相应服务。时区无效时服务启动失败，语言标签格式错误时 Worker 启动失败。
 
