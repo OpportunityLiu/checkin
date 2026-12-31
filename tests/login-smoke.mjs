@@ -173,7 +173,8 @@ async function evaluateLine(page, code, expected) {
   await field.focus()
   await page.keyboard.sendCharacter(code)
   await page.waitForSelector(button('执行命令'))
-  await page.keyboard.press('Enter')
+  // DevTools can take focus while its iframe finishes loading after a refresh.
+  await field.press('Enter')
   await waitLog(page, expected)
 }
 
