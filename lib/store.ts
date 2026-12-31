@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Outcome, Run, Schedule, Snapshot, Task, Template } from './types'
 import { AppError, validateTask, validateTemplate } from './validation'
@@ -486,6 +487,37 @@ export class Store {
   profile(taskId: number) {
     return join(this.dir, 'profiles', String(taskId))
   }
+  private detachedProfiles(taskId: number) {
+    // A shutdown between rename and removal can leave old data for the next cleanup.
+    const folder = join(this.dir, 'profiles')
+    const pattern = new RegExp('^' + taskId + '[.]deleting-[a-f0-9]{24}$')
+    return readdirSync(folder)
+      .filter((name) => pattern.test(name))
+      .map((name) => join(folder, name))
+  }
+  async clearProfile(id: number, expected: number) {
+    // Detach while holding the same write lock as queue(). A new run can create
+    // its own profile while Chromium's old cache is being removed.
+    const detached = this.transaction(() => {
+      checkVersion(this.task(id).updatedAt, expected)
+      this.idle(id)
+      const pending = this.detachedProfiles(id)
+      const path = this.profile(id)
+      const target = path + '.deleting-' + randomBytes(12).toString('hex')
+      try {
+        renameSync(path, target)
+        pending.push(target)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      return pending
+    })
+    try {
+      for (const path of detached) await rm(path, { recursive: true, force: true, maxRetries: 3 })
+    } catch {
+      throw new AppError('旧浏览器资料已停用，但文件未删完。请检查数据目录权限后再次清除。', 500)
+    }
+  }
   artifact(runId: number) {
     return join(this.dir, 'artifacts', runId + '.png')
   }
@@ -499,6 +531,7 @@ export class Store {
       return images
     })
     rmSync(this.profile(id), { recursive: true, force: true })
+    for (const path of this.detachedProfiles(id)) rmSync(path, { recursive: true, force: true })
     for (const i of images) rmSync(this.artifact(i.id), { force: true })
   }
   private stopRetry(runId: number, reason: string) {

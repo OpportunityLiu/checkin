@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { blankSchedule, type Run, type SchedulePoint } from '../lib/types'
@@ -817,6 +817,109 @@ test('旧页面无法覆盖或删除其他页面更新过的任务和模板', as
   assert.equal(db.template(tpl.id).name, '已更新')
   db.deleteTask(task.id, db.task(task.id).updatedAt)
   db.deleteTemplate(tpl.id, db.template(tpl.id).updatedAt)
+})
+
+test('清除任务的全部账号资料，保留其他任务、变量、调度、待重试记录和截图', async (t) => {
+  let now = at('07:00')
+  t.mock.method(Date, 'now', () => now)
+  const { db, payload, template } = setup(t)
+  const script = '// @checkin profile-by pin\n' + template.script
+  db.saveTemplate({ ...template, script }, payload.templateId)
+  const task = db.saveTask({ ...payload, schedule: { points: [fixed('08:00')] }, screenshot: true })
+  const other = db.saveTask({ ...payload, enabled: false })
+  const root = db.profile(task.id)
+  mkdirSync(join(root, 'old-account'), { recursive: true })
+  mkdirSync(db.profile(other.id))
+  const neighbor = join(db.profile(other.id), 'Cookies')
+  writeFileSync(neighbor, 'fixture')
+
+  now = at('08:00')
+  db.acquire('worker')
+  db.scheduleDue()
+  const run = db.claim('worker')!
+  const input = db.input(run)
+  mkdirSync(input.profileDir)
+  writeFileSync(join(input.profileDir, 'Cookies'), 'fixture')
+  writeFileSync(db.artifact(run.id), 'fake png')
+  db.finish(run.id, 'failed', '等待超时')
+  const before = db.task(task.id)
+  const history = db.history(task.id)
+  assert.ok(before.retry)
+
+  await db.clearProfile(task.id, task.updatedAt)
+  assert.equal(existsSync(root), false)
+  assert.ok(existsSync(neighbor))
+  assert.ok(existsSync(db.artifact(run.id)))
+  assert.deepEqual(db.task(task.id), before)
+  assert.deepEqual(db.history(task.id), history)
+  assert.deepEqual(db.input(run), input)
+})
+
+test('旧资料异步删除时，新运行可以立即使用同名目录且不会被误删', async (t) => {
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  const root = db.profile(task.id)
+  const file = join(root, 'Cookies')
+  mkdirSync(root)
+  writeFileSync(file, 'old')
+
+  const clearing = db.clearProfile(task.id, task.updatedAt)
+  const run = db.manual(task.id)
+  mkdirSync(db.input(run).profileDir)
+  writeFileSync(file, 'new')
+  await clearing
+
+  assert.equal(readFileSync(file, 'utf8'), 'new')
+  assert.deepEqual(readdirSync(join(db.dir, 'profiles')), [String(task.id)])
+})
+
+test('清除和删除任务都会清理上次中断的旧资料，不碰其他目录', async (t) => {
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  const path = db.profile(task.id)
+  const suffix = '.deleting-' + 'a'.repeat(24)
+  const other = db.profile(task.id + 10) + suffix
+  mkdirSync(other)
+  mkdirSync(path + '.deleting-backup')
+  for (const action of ['clear', 'delete']) {
+    mkdirSync(path + suffix)
+    if (action === 'clear') await db.clearProfile(task.id, task.updatedAt)
+    else db.deleteTask(task.id, task.updatedAt)
+    assert.equal(existsSync(path + suffix), false)
+    assert.ok(existsSync(path + '.deleting-backup'))
+    assert.ok(existsSync(other))
+  }
+})
+
+test('清除浏览器存储要求同源和当前版本，排队、运行或手动登录期间拒绝清除', async (t) => {
+  const { db, payload } = setup(t)
+  const task = db.saveTask(payload)
+  const origin = process.env.CHECKIN_ORIGIN || 'http://127.0.0.1:8924'
+  const path = ['tasks', String(task.id), 'profile']
+  const clear = async (version: number | null = task.updatedAt, from = origin) => {
+    const headers = new Headers({ host: new URL(origin).host, origin: from })
+    if (version != null) headers.set('if-match', '"' + version + '"')
+    const req = new Request(origin + '/api/' + path.join('/'), { method: 'DELETE', headers })
+    return (await handle(req, path, db)).status
+  }
+  mkdirSync(db.profile(task.id))
+  const file = join(db.profile(task.id), 'Cookies')
+  writeFileSync(file, 'fixture')
+  assert.equal(await clear(task.updatedAt, 'https://different.invalid'), 403)
+  assert.equal(await clear(null), 428)
+  assert.equal(await clear(task.updatedAt - 1), 412)
+  db.acquire('worker')
+  for (const login of [false, true]) {
+    const run = login ? db.login(task.id).run : db.manual(task.id)
+    assert.equal(await clear(), 409)
+    db.claim('worker')
+    assert.equal(await clear(), 409)
+    db.finish(run.id, 'success', '已结束')
+  }
+  assert.ok(existsSync(file))
+  assert.equal(await clear(), 204)
+  assert.equal(existsSync(file), false)
+  assert.equal(await clear(), 204)
 })
 
 test('绑定变量区分账号，改调度、留空保留旧值或编辑非绑定字段不会切换资料', (t) => {

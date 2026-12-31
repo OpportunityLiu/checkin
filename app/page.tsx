@@ -234,6 +234,9 @@ function Dashboard() {
           busy={!!task && isBusy(latest.get(task.id))}
           onClose={() => close()}
           onSave={saveTask}
+          onClearProfile={(task) =>
+            request('tasks/' + task.id + '/profile', 'DELETE', undefined, task.updatedAt)
+          }
           onDelete={async (task) => {
             await request('tasks/' + task.id, 'DELETE', undefined, task.updatedAt)
             finishTask('tasks')

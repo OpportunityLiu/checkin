@@ -161,6 +161,10 @@ export async function handle(req: Request, path: string[], override?: Store) {
         return new Response(null, { status: 204, headers: noCache })
       }
     }
+    if (area === 'tasks' && method === 'DELETE' && action === 'profile') {
+      await store.clearProfile(id, version(req))
+      return new Response(null, { status: 204, headers: noCache })
+    }
     if (area === 'tasks' && method === 'POST' && action === 'run') return json(store.manual(id), 202)
     if (area === 'tasks' && method === 'POST' && action === 'login') return json(store.login(id), 202)
     if (area === 'tasks' && method === 'POST' && action === 'review') {

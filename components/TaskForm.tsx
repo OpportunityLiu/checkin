@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { LoaderCircle, Plus, X } from 'lucide-react'
+import { Check, Eraser, LoaderCircle, Plus, X } from 'lucide-react'
 import { blankSchedule, type Task, type TaskInput, type Template } from '@/lib/types'
 import ScheduleEditor, { scheduleError } from './ScheduleEditor'
 import { useLeaveGuard } from './Navigation'
@@ -66,10 +66,20 @@ type Props = {
   busy: boolean
   onSave: (input: TaskInput, run: boolean) => Promise<void>
   onClose: () => void
+  onClearProfile: (task: Task) => Promise<void>
   onDelete: (task: Task) => Promise<void>
 }
 
-export default function TaskForm({ task, templateId, templates, busy, onSave, onClose, onDelete }: Props) {
+export default function TaskForm({
+  task,
+  templateId,
+  templates,
+  busy,
+  onSave,
+  onClose,
+  onClearProfile,
+  onDelete,
+}: Props) {
   const [name, setName] = useState(task?.name ?? '')
   const [tplId, setTplId] = useState(task?.templateId ?? templateId ?? templates[0]?.id)
   const [schedule, setSchedule] = useState(task?.schedule ?? blankSchedule())
@@ -79,7 +89,9 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
     () => task?.variableNames.map((key) => ({ key, value: '' })) ?? [],
   )
   const [dirty, setDirty] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [pending, setPending] = useState<'save' | 'clear' | 'delete' | null>(null)
+  const [cleared, setCleared] = useState(false)
+  const saving = pending !== null
   const [error, setError] = useState('')
   const template = templates.find((t) => t.id === tplId)
   const suggestions = hints(template?.script ?? '', variables)
@@ -108,7 +120,7 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
     const invalid = scheduleError(schedule)
     if (invalid) return setError(invalid)
     const run = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'run'
-    setSaving(true)
+    setPending('save')
     setError('')
     try {
       await onSave(
@@ -125,7 +137,31 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
     } catch (e) {
       setError(errorOf(e))
     } finally {
-      setSaving(false)
+      setPending(null)
+    }
+  }
+
+  async function clearProfile() {
+    if (!task || busy || saving) return
+    if (
+      !window.confirm(
+        '清除任务「' +
+          task.name +
+          '」的浏览器存储？\n\n' +
+          '将永久删除此任务所有账号的 Cookie、本地存储、缓存和登录状态，可能需要重新登录。\n\n' +
+          '任务变量、调度、运行记录和截图会保留。下次运行时，脚本仍可使用变量中保存的 Cookie。',
+      )
+    )
+      return
+    setPending('clear')
+    setError('')
+    try {
+      await onClearProfile(task)
+      setCleared(true)
+    } catch (e) {
+      setError(errorOf(e))
+    } finally {
+      setPending(null)
     }
   }
 
@@ -135,12 +171,12 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
       !window.confirm('删除任务「' + task.name + '」？该任务的独立浏览器数据、运行记录和截图也会被永久删除。')
     )
       return
-    setSaving(true)
+    setPending('delete')
     try {
       await onDelete(task)
     } catch (e) {
       setError(errorOf(e))
-      setSaving(false)
+      setPending(null)
     }
   }
   useLeaveGuard(dirty, saving, '放弃未保存的任务设置？')
@@ -252,10 +288,29 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
               <input type="checkbox" checked={screenshot} onChange={(e) => setScreenshot(e.target.checked)} />
               保存失败截图
             </label>
+            {task && (
+              <div className={s.storageAction}>
+                {cleared ? (
+                  <span role="status">
+                    <Check size={15} />
+                    已清除浏览器存储
+                  </span>
+                ) : (
+                  <button type="button" className={s.link} disabled={busy || saving} onClick={clearProfile}>
+                    {pending === 'clear' ? (
+                      <LoaderCircle size={15} className={s.spin} />
+                    ) : (
+                      <Eraser size={15} />
+                    )}
+                    {pending === 'clear' ? '正在清除…' : '清除浏览器存储'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           {screenshot && <p className={s.hint}>截图可能包含页面上的个人信息，请谨慎启用。</p>}
         </fieldset>
-        {busy && <ErrorNote>任务正在运行或排队，结束后即可保存设置。</ErrorNote>}
+        {busy && <ErrorNote>任务正在运行或排队，结束后即可保存设置或清除浏览器存储。</ErrorNote>}
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className={s.footer}>
           {task && (
@@ -267,7 +322,7 @@ export default function TaskForm({ task, templateId, templates, busy, onSave, on
             取消
           </button>
           <button className={s.primary} disabled={saving || busy || !template} type="submit">
-            {saving && <LoaderCircle size={15} className={s.spin} />}保存
+            {pending === 'save' && <LoaderCircle size={15} className={s.spin} />}保存
           </button>
           <button className={s.secondary} type="submit" disabled={saving || busy || !template} value="run">
             保存并运行

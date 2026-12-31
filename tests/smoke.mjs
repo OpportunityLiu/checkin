@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { binaryInfo } from 'cloakbrowser'
 import puppeteer from 'puppeteer-core'
 import { DatabaseSync } from 'node:sqlite'
@@ -29,6 +29,7 @@ const uiClock = (at) => logStamp(at).slice(-8)
 const dayKey = (at) => logStamp(at).slice(0, 10)
 const dayCell = (day) => `dialog[open] button[data-day="${day}"]`
 const article = (id) => `dialog[open] article[data-run-id="${id}"]`
+const clearStorage = 'dialog[open] ::-p-aria([name="清除浏览器存储"][role="button"])'
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
 const bundled = binaryInfo()
@@ -204,6 +205,39 @@ async function backFromDraft(page, discard) {
   assert.deepEqual(prompts, ['confirm'])
 }
 
+async function verifyClearProfile(page, click, id) {
+  const profile = join(tmp, 'profiles', String(id))
+  const current = async () => (await call('state?summary=1')).tasks.find((t) => t.id === id)
+  const task = await current()
+  const responses = []
+  const track = (res) => {
+    const req = res.request()
+    if (req.method() === 'DELETE')
+      responses.push([new URL(req.url()).pathname, req.headers()['if-match'], res.status()])
+  }
+  page.on('response', track)
+  for (const accept of [false, true]) {
+    assert.ok(existsSync(profile))
+    const prompts = []
+    page.once('dialog', (dialog) => {
+      prompts.push(dialog.message())
+      return accept ? dialog.accept() : dialog.dismiss()
+    })
+    await click(clearStorage)
+    assert.equal(prompts.length, 1)
+    assert.ok(prompts[0].includes(task.name) && prompts[0].includes('Cookie'))
+    if (!accept) assert.deepEqual(responses, [])
+  }
+  await page.waitForFunction(() =>
+    document.querySelector('dialog[open] [role="status"]')?.textContent.includes('已清除浏览器存储'),
+  )
+  page.off('response', track)
+  assert.deepEqual(responses, [[`/api/tasks/${id}/profile`, `"${task.updatedAt}"`, 204]])
+  assert.equal(existsSync(profile), false)
+  assert.deepEqual(await current(), task)
+  console.log('PASS: cancel and confirm task storage cleanup, preserving settings and the open draft')
+}
+
 async function verifyNavigation(page, click, first) {
   const task = '#/tasks/' + first.taskId
   const search = 'input[aria-label="搜索任务或模板"]'
@@ -233,6 +267,7 @@ async function verifyNavigation(page, click, first) {
   await page.waitForSelector(name)
   assert.equal(route(page), task + '/edit')
   await page.type(name, '草稿')
+  await verifyClearProfile(page, click, first.taskId)
   await backFromDraft(page, false)
   assert.equal(await page.$eval(name, (el) => el.value), '手动草稿')
   await backFromDraft(page, true)
@@ -631,6 +666,7 @@ async function verifyConsole(add, first, templateId) {
     const params = ['基准时间', '正态标准差', '指数平均延迟', '最多提前', '最多延后']
     const defaults = await Promise.all(params.map((name) => page.$eval(field(name), (el) => el.value)))
     assert.equal(route(page), '#/tasks/new')
+    assert.equal(await page.$(clearStorage), null)
     assert.deepEqual(defaults, ['08:00', '20', '20', '60', '120'])
     await page.keyboard.press('Escape')
     await page.waitForSelector('dialog[open]', { hidden: true })

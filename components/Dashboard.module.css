@@ -702,8 +702,19 @@
   margin: 1px 0;
 }
 .options {
-  gap: 22px;
+  gap: 8px 22px;
   flex-wrap: wrap;
+}
+.storageAction {
+  margin-left: auto;
+}
+.storageAction span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--ok);
+  font-size: 13px;
 }
 .options label {
   display: flex;
@@ -1003,6 +1014,10 @@
   .columns {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+  .storageAction {
+    margin-left: 0;
+    flex-basis: 100%;
   }
   .table td[data-label] {
     flex-wrap: wrap;
