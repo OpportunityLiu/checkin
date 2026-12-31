@@ -131,7 +131,8 @@ export async function launch(profileDir: string, interactive = false) {
     args: interactive
       ? ['--window-position=0,0', '--window-size=1280,800', '--kiosk', '--disable-save-password-bubble']
       : undefined,
-    stealthArgs: false,
+    stealthArgs: true,
+    humanize: true,
     launchOptions: { pipe: true, defaultViewport: interactive ? null : { width: 1280, height: 800 } },
   })
 }
