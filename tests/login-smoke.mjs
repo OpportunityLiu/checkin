@@ -94,7 +94,7 @@ async function start() {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
   child = spawn('./scripts/entrypoint.sh', ['all'], {
-    env: { ...process.env, TZ: timeZone, CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
+    env: { ...process.env, TZ: timeZone, LOCALE: 'de-DE', CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   for (const stream of [child.stdout, child.stderr]) {
@@ -179,6 +179,11 @@ async function evaluateLine(page, code, expected) {
 
 async function exerciseRepl(page) {
   await page.click(button('控制台'))
+  await evaluateLine(
+    page,
+    "await page.evaluate(() => { const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions(); return [navigator.language, locale, timeZone].join('|') })",
+    'de-DE|de-DE|' + timeZone,
+  )
   await evaluateLine(
     page,
     "const checkpoint = await page.title(); log('debug-local-only', vars.sample); checkpoint",

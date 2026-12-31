@@ -28,6 +28,7 @@ services:
     command: ["worker"]
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
+      LOCALE: "${LOCALE:-zh-CN}"
     shm_size: 512m
     cap_add:
       - SYS_CHROOT

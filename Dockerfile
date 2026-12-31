@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN install -d -m 700 -o node -g node /data
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 CHECKIN_DATA_DIR=/data TZ=Asia/Shanghai \
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 CHECKIN_DATA_DIR=/data TZ=Asia/Shanghai LOCALE=zh-CN \
     CLOAKBROWSER_CACHE_DIR=/opt/cloakbrowser CLOAKBROWSER_AUTO_UPDATE=false
 USER node
 

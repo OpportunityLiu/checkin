@@ -21,7 +21,7 @@ docker compose -f compose.example.yml up -d
 docker compose -f compose.example.yml ps
 ```
 
-打开 [本机控制台](http://127.0.0.1:8924)，确认执行器在线。默认只监听宿主机回环地址，使用命名卷 `checkin-data` 持久化 `/data`。需要改端口、[时区](#服务时区)或接入反向代理时，在 `deploy/` 参考 [.env.example](deploy/.env.example) 创建 `.env` 并重新运行上面的 `up -d`。远程访问前请先配置[入口认证](#入口认证与存储)。
+打开 [本机控制台](http://127.0.0.1:8924)，确认执行器在线。默认只监听宿主机回环地址，使用命名卷 `checkin-data` 持久化 `/data`。如需配置端口、[时区和浏览器语言](#服务时区)或反向代理，在 `deploy/` 参考 [.env.example](deploy/.env.example) 创建 `.env` 并重新运行上面的 `up -d`。远程访问前请先配置[入口认证](#入口认证与存储)。
 
 [GitHub Actions](.github/workflows/image.yml) 在拉取请求和推送时，分别在 amd64 和 arm64 主机上构建镜像并执行离线浏览器测试。两个架构都通过后，才会为 `main` 的最新提交更新 `latest`。推送 Git 标签会发布同名镜像标签，保留前导 `v`，不会移动 `latest`。请使用符合 Docker 标签格式的名称，`latest` 保留给主分支。可用 `docker buildx imagetools inspect ghcr.io/opportunityliu/checkin:latest` 查看镜像支持的平台。
 
@@ -226,7 +226,16 @@ return state.done
 
 ## 服务时区
 
-调度、跨日判断、控制台、手动操作截止时间和日志共用服务端的 `TZ`。默认值为 `Asia/Shanghai`。使用 Compose 示例时，在 `deploy/.env` 中设置 IANA 时区名称，例如 `TZ=America/New_York` 或 `TZ=UTC`。等队列空闲后，在 `deploy/` 运行 `docker compose -f compose.example.yml up -d` 重新创建容器。源码部署请给 Web 和 Worker 设置相同的 `TZ` 并重启。可在任务页「下次运行」或 `GET /api/state?summary=1` 的 `timeZone` 字段核对生效的时区名称。服务会将别名规范化，时区无效时启动失败。
+手动操作、手动运行和定时任务启动的浏览器共用以下配置。使用 Compose 示例时，在 `deploy/.env` 中设置。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `TZ` | `Asia/Shanghai` | 浏览器、调度、跨日判断、控制台、手动操作截止时间和日志共用的时区。使用 IANA 名称，例如 `America/New_York` 或 `UTC`。 |
+| `LOCALE` | `zh-CN` | 浏览器语言及网页内日期、数字等的默认格式。使用 BCP 47 标签，例如 `en-US` 或 `ja-JP`。语言和时区可以独立设置，不影响 Checkin 控制台语言。 |
+
+等队列空闲后，在 `deploy/` 运行 `docker compose -f compose.example.yml up -d` 重新创建容器。分离部署使用 `compose.split.example.yml`。Web 和 Worker 的 `TZ` 必须一致，`LOCALE` 只需配置在 Worker。源码部署修改环境变量后重启相应服务。时区无效时服务启动失败，语言标签格式错误时 Worker 启动失败。
+
+可在任务页「下次运行」或 `GET /api/state?summary=1` 的 `timeZone` 字段核对规范化后的时区。也可以在「手动操作」的脚本控制台运行 `await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions())` 查看当前网页的 `locale` 和 `timeZone`。
 
 更换时区后，已抽取的时间点按原日历日期和钟表时间换算。例如原定 15 日 08:12 触发，就改为新时区 15 日 08:12。已错过的时间点不补跑。历史记录保留原时间戳，网页与新下载的日志按当前时区显示。已经输出到容器的日志保持原样。
 

@@ -936,6 +936,13 @@ try {
     name: '测试',
     url,
     script: `
+    const [language, locale, zone] = await page.evaluate(() => {
+      const options = Intl.DateTimeFormat().resolvedOptions()
+      return [navigator.language, options.locale, options.timeZone]
+    })
+    if (language !== 'zh-CN' || locale !== 'zh-CN' || zone !== ${JSON.stringify(timeZone)}) {
+      throw new Error('浏览器语言或时区错误 ' + [language, locale, zone].join(' / '))
+    }
     log(vars.sample)
     log('fixture-direct', vars.sample)
     console.log('fixture-log', vars.sample)

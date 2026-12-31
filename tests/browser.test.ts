@@ -5,7 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { executeBrowser } from '../worker/browser'
+import { resolveLocale } from '../worker/locale'
 import type { Template } from '../lib/types'
+
+test('浏览器 LOCALE 默认使用简体中文，规范化语言标签并拒绝格式错误的值', () => {
+  assert.equal(resolveLocale(undefined), 'zh-CN')
+  assert.equal(resolveLocale('  '), 'zh-CN')
+  assert.equal(resolveLocale(' zh-hant-tw '), 'zh-Hant-TW')
+  assert.throws(() => resolveLocale('en_US.UTF-8'), /LOCALE 无效/)
+})
 
 test('在启动浏览器之前拒绝不支持的入口', async () => {
   for (const url of ['file:///index.html', 'https://example:example@example.invalid/']) {

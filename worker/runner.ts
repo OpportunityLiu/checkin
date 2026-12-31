@@ -8,6 +8,7 @@ import type { Store } from '../lib/store'
 import { retryNotice } from '../lib/schedule'
 import type { Run } from '../lib/types'
 import type { Result } from './browser'
+import { browserLocale } from './locale'
 import { runLogger, type Level } from './logging'
 
 type ChildMessage =
@@ -63,6 +64,7 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
     // Pass variables via IPC only. Keep web configuration and unrelated environment out of the executor.
     const env: NodeJS.ProcessEnv = {
       NODE_ENV: process.env.NODE_ENV || 'production',
+      LOCALE: browserLocale,
       CLOAKBROWSER_AUTO_UPDATE: 'false',
       CLOAKBROWSER_CACHE_DIR: process.env.CLOAKBROWSER_CACHE_DIR || join(store.dir, 'browser-cache'),
     }
