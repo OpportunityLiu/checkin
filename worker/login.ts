@@ -12,10 +12,10 @@ import { pasteSocket } from '../lib/desktop'
 import { MAX_PASTE_LENGTH } from '../lib/types'
 import { guardNavigation, launch, type BrowserInput, type Result } from './browser'
 import { loadLoginPage, loginError } from './login-page'
+import { openOperation, type OperationHooks } from './operation'
 import type { Emit } from './logging'
 
-// Insert text directly in Chromium. VNC's legacy clipboard can lose Unicode
-// characters and would leave a second copy on the X11 display.
+// Send text only to a focused form control without touching the system clipboard.
 function createPasteServer(page: Page, origin: string, connected: () => boolean) {
   return createServer({ allowHalfOpen: true }, (socket) => {
     socket.setEncoding('utf8')
@@ -64,6 +64,7 @@ export async function interactiveLogin(
   input: BrowserInput,
   socketPath: string,
   end: Promise<'finish' | 'stop'>,
+  hooks: OperationHooks,
 ): Promise<Result> {
   const log: Emit = (message, level = 'INFO') => process.send?.({ kind: 'log', level, message })
   function failure(message: string): Result {
@@ -75,47 +76,12 @@ export async function interactiveLogin(
   void end.then(() => navigation.abort())
   let dir: string | undefined
   let x: ChildProcess | undefined
-  let viewer: ChildProcess | undefined
   let browser: Browser | undefined
+  let operation: Awaited<ReturnType<typeof openOperation>> | undefined
   let paste: ReturnType<typeof createPasteServer> | undefined
   let closing = false
-  const server = createServer({ pauseOnConnect: true }, (socket) => {
-    if (!closing) {
-      // inetd mode gives this one connection to x11vnc. No TCP listener, clipboard
-      // sync, screen recording, external commands or sharing between viewers.
-      viewer?.kill()
-      const next = spawn(
-        'x11vnc',
-        [
-          '-inetd',
-          '-q',
-          '-display',
-          process.env.DISPLAY!,
-          '-auth',
-          process.env.XAUTHORITY!,
-          '-nopw',
-          '-noremote',
-          '-nocmds',
-          '-nosel',
-          '-noxdamage',
-          '-norepeat',
-          '-xkb',
-        ],
-        { stdio: [socket, socket, 'ignore'] },
-      )
-      viewer = next
-      next.on('error', (error) => {
-        if (!closing && viewer === next) log('启动远程桌面（x11vnc）失败 · ' + loginError(error), 'ERROR')
-      })
-      next.on('exit', (code) => {
-        if (!closing && viewer === next && code)
-          log('远程桌面连接已断开 · x11vnc 退出码 ' + code + '，可重新连接', 'WARN')
-      })
-    }
-    socket.destroy()
-  })
   try {
-    log('正在准备手动登录窗口')
+    log('正在准备手动操作窗口')
     dir = await mkdtemp(join(tmpdir(), 'checkin-display-'))
     const display = randomInt(100, 10000)
     const authority = join(dir, 'Xauthority')
@@ -164,8 +130,10 @@ export async function interactiveLogin(
       browser!.once('disconnected', () => resolve('browser-closed')),
     )
     stage = '初始化浏览器标签页'
-    log('浏览器已启动，正在准备远程桌面')
+    log('浏览器已启动，正在准备网页画面')
     const page = (await browser.pages())[0] ?? (await browser.newPage())
+    page.setDefaultTimeout(15_000)
+    page.setDefaultNavigationTimeout(30_000)
     const origin = new URL(input.template.url).origin
     const blocked = Promise.withResolvers<'blocked'>()
     await guardNavigation(page, origin, () => blocked.resolve('blocked'))
@@ -181,50 +149,45 @@ export async function interactiveLogin(
       }
     })
     await page.bringToFront()
-    stage = '启动远程桌面连接'
-    server.listen(socketPath)
-    await once(server, 'listening')
     stage = '启动剪贴板服务'
-    paste = createPasteServer(
-      page,
-      origin,
-      () => !closing && !!viewer?.pid && viewer.exitCode === null && !viewer.signalCode,
-    )
+    paste = createPasteServer(page, origin, () => !closing && !!operation?.connected())
     paste.listen(pasteSocket(socketPath))
     await once(paste, 'listening')
+    stage = '准备手动操作与调试通道'
+    operation = await openOperation(page, new URL(input.template.url), socketPath, hooks, log)
 
     // Expose only a guarded browser with both local sockets listening. Never
     // gate desktop access, saving or cancellation on a network response.
     const action = Promise.race([end, disconnected, displayClosed, blocked.promise])
     if (!navigation.signal.aborted) {
       process.send?.({ kind: 'ready' })
-      log('远程桌面已就绪，正在加载入口页')
-      void loadLoginPage(page, input.template.url, navigation.signal, log)
+      log('网页画面已就绪，正在加载入口页')
+      void operation.capture.then(() => {
+        if (!navigation.signal.aborted) return loadLoginPage(page, input.template.url, navigation.signal, log)
+      })
     }
     const reason = await action
     closing = true
     navigation.abort()
-    if (reason === 'blocked') return failure('登录页面跳转到了其他站点，已停止')
+    operation.close()
+    if (reason === 'blocked') return failure('页面跳转到了其他站点，已停止')
     if (reason === 'display-closed') return failure('虚拟显示服务（Xvfb）意外退出')
     if (reason === 'browser-closed') {
       log('浏览器连接已断开，未收到保存请求', 'WARN')
-      return { status: 'unconfirmed', message: '手动登录窗口已关闭，请核对登录状态' }
+      return { status: 'unconfirmed', message: '手动操作窗口已关闭，请核对站点状态' }
     }
-    if (reason === 'stop') return { status: 'cancelled', message: '已停止手动登录' }
+    if (reason === 'stop') return { status: 'cancelled', message: '已停止手动操作' }
     stage = '保存浏览器资料'
-    server.close()
-    await stop(viewer)
     await browser.close()
     browser = undefined
-    return { status: 'success', message: '浏览器资料已保存，请运行任务验证登录状态' }
+    return { status: 'success', message: '手动操作已结束，浏览器资料已保存' }
   } catch (error) {
     return failure(stage + '失败 · ' + loginError(error))
   } finally {
     closing = true
+    operation?.close()
     navigation.abort()
     if (paste?.listening) paste.close()
-    if (server.listening) server.close()
-    await stop(viewer)
     await browser?.close().catch(() => {})
     await stop(x)
     if (dir) await rm(dir, { recursive: true, force: true })

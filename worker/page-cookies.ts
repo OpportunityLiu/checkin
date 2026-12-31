@@ -4,6 +4,7 @@ import { CookieJar, getPublicSuffix } from 'tough-cookie'
 
 export interface PageCookies {
   origin: string
+  dispose?(): void
   header(url: URL): Promise<string>
   store(url: URL, lines: string[]): Promise<void>
 }
@@ -51,6 +52,9 @@ export async function pageCookies(
   const topLevelSite = site(entry)
   return {
     origin: entry.origin,
+    dispose() {
+      void session.detach().catch(() => {})
+    },
     async header(url) {
       if (url.origin !== entry.origin) return ''
       const { cookies } = await session.send('Network.getCookies', { urls: [url.href] })

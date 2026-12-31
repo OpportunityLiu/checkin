@@ -16,6 +16,8 @@
 !worker/**
 !scripts/
 !scripts/monaco.mjs
+!scripts/devtools/
+!scripts/devtools/**
 !scripts/start.mjs
 !scripts/entrypoint.sh
 !scripts/server.ts

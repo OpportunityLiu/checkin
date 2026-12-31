@@ -603,7 +603,7 @@ export class Store {
   }
   finishLogin(id: number, token: unknown) {
     return this.transaction(() => {
-      if (!this.loginAuthorized(id, token)) throw new AppError('登录窗口不可用或授权已失效', 403)
+      if (!this.loginAuthorized(id, token)) throw new AppError('操作窗口不可用或授权已失效', 403)
       this.write('UPDATE login_sessions SET finishing=1 WHERE runId=?', id)
       this.change()
       return this.run(id)
@@ -717,7 +717,7 @@ export class Store {
     return this.transaction(() => {
       if (this.runtime().worker !== owner) throw new Error('Worker 租约失效')
       const staleLogins = this.write(
-        `UPDATE runs SET status='cancelled',endedAt=?,message='手动登录排队超时，请重新打开'
+        `UPDATE runs SET status='cancelled',endedAt=?,message='手动操作排队超时，请重新打开'
          WHERE status='queued' AND "trigger"='login' AND createdAt<=?`,
         now,
         now - LOGIN_QUEUE_TIMEOUT,
@@ -731,6 +731,13 @@ export class Store {
       this.change()
       return this.run(item.id)
     })
+  }
+  // Only the Worker calls this after the first authenticated evaluation.
+  operationVariables(runId: number) {
+    const run = this.runHeader(runId, true)
+    if (run.trigger !== 'login' || !run.loginReady || run.status !== 'running' || run.cancelRequested)
+      throw new AppError('调试会话已结束', 403)
+    return this.variables(run.taskId)
   }
   input(run: Run): {
     template: Template
@@ -783,7 +790,7 @@ export class Store {
       if (run.status !== 'running') return
       if (run.cancelRequested) {
         status = 'cancelled'
-        message = run.trigger === 'login' ? '已停止手动登录' : '已停止执行，请确认站点是否已完成操作'
+        message = run.trigger === 'login' ? '已停止手动操作' : '已停止执行，请确认站点是否已完成操作'
       }
       const now = Date.now()
       const retryAt =

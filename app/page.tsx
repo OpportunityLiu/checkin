@@ -69,6 +69,7 @@ function Dashboard() {
       ? session.run.taskId
       : undefined
   const showLogin = view.kind === 'login' && session?.run.taskId === view.taskId
+  const operatedTask = session && state?.tasks.find((t) => t.id === session.run.taskId)
 
   useEffect(() => {
     if (!state) return
@@ -170,7 +171,7 @@ function Dashboard() {
         <main className={s.main} data-logs={tab === 'logs'}>
           {missing && (
             <ErrorNote>
-              {view.kind === 'login' ? '此标签页没有可恢复的登录窗口。' : '该任务或模板已不存在。'}
+              {view.kind === 'login' ? '此标签页没有可恢复的手动操作窗口。' : '该任务或模板已不存在。'}
               <button className={s.link} onClick={() => replace(tab)}>
                 返回列表
               </button>
@@ -244,12 +245,14 @@ function Dashboard() {
           }}
         />
       )}
-      {showLogin && session && task && (
+      {session && operatedTask && (
         <LoginDialog
+          key={session.run.id}
+          visible={showLogin}
           session={session}
-          latest={latest.get(task.id)}
-          name={task.name}
-          url={state?.templates.find((t) => t.id === task.templateId)?.url}
+          latest={latest.get(operatedTask.id)}
+          name={operatedTask.name}
+          template={state?.templates.find((t) => t.id === operatedTask.templateId)}
           refresh={refresh}
           loadError={loadError}
           onClose={() => close()}

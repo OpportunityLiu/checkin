@@ -41,6 +41,7 @@ export function createScriptFetch(
   page: Pick<Page, 'url'>,
   signal?: AbortSignal,
   cookies?: PageCookies,
+  trace?: (line: string) => void,
 ): typeof fetch {
   return async (input, init) => {
     const base = new URL(page.url())
@@ -83,6 +84,9 @@ export function createScriptFetch(
       }
       // A body may be needed again on a 307/308. Never tee a streaming upload.
       let replay = redirect === 'follow' && request.body && !streaming ? request.clone().body : null
+      const started = trace ? performance.now() : 0
+      const sentMethod = request.method
+      let status: number | undefined
       try {
         const response = await fetch(request, {
           signal: abort,
@@ -90,6 +94,7 @@ export function createScriptFetch(
           redirect: 'manual',
           referrer: '', // The explicit header above is the only Referer source.
         })
+        status = response.status
         if (shared) {
           try {
             await shared.store(current, response.headers.getSetCookie())
@@ -137,6 +142,12 @@ export function createScriptFetch(
         if (!changeToGet) replay = null
       } finally {
         void replay?.cancel().catch(() => {})
+        if (trace && !signal?.aborted) {
+          const path = (current.origin === base.origin ? '' : current.origin) + current.pathname
+          trace(
+            `${sentMethod} ${path}  ${status ?? '请求失败'}  ${Math.round(performance.now() - started)} ms`,
+          )
+        }
       }
     }
   }

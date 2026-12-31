@@ -177,7 +177,7 @@ export async function handle(req: Request, path: string[], override?: Store) {
     if (area === 'runs' && method === 'GET' && action === 'logs') return downloadLogs(store, id)
     if (area === 'runs' && method === 'POST' && action === 'paste') {
       const body = await data(req)
-      if (!store.loginAuthorized(id, body?.token)) throw new AppError('登录窗口不可用或授权已失效', 403)
+      if (!store.loginAuthorized(id, body?.token)) throw new AppError('操作窗口不可用或授权已失效', 403)
       if (typeof body.text !== 'string' || !body.text || body.text.length > MAX_PASTE_LENGTH)
         throw new AppError('请粘贴 1 至 16384 个字符的纯文本')
       const result = await pasteText(store.dir, id, body.text)

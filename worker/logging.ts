@@ -24,7 +24,7 @@ export function describeError(error: unknown): string {
 
 const privateField =
   /^(?:cookie|set-cookie|(?:proxy-)?authorization|password|passwd|secret|(?:x-)?api[-_]?key|formhash|(?:.*[-_])?token|accessToken|refreshToken|csrfToken)$/i
-function formatValue(value: unknown): string {
+export function formatValue(value: unknown): string {
   try {
     if (types.isNativeError(value)) return describeError(value)
     if (value === null || typeof value !== 'object') return String(value)

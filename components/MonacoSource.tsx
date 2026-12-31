@@ -34,7 +34,6 @@ export function insertSnippet(input: CodeInput, code: string) {
 }
 
 const options: editor.IStandaloneEditorConstructionOptions = {
-  ariaLabel: '签到脚本',
   automaticLayout: true,
   tabSize: 2,
   detectIndentation: false,
@@ -60,12 +59,15 @@ export function MonacoSource({
   value,
   onChange,
   disabled,
+  debug = false,
 }: {
   input: RefObject<CodeInput | null>
   value: string
   onChange: (value: string) => void
   disabled: boolean
+  debug?: boolean
 }) {
+  const ariaLabel = debug ? '调试脚本' : '签到脚本'
   const [Editor, setEditor] = useState<ComponentType<EditorProps>>()
   const [fallback, setFallback] = useState(false)
   const [missingTypes, setMissingTypes] = useState(false)
@@ -152,13 +154,13 @@ export function MonacoSource({
   const loading = <div className={s.loading}>正在加载本地编辑器…</div>
   return (
     <>
-      <div className={s.source}>
+      <div className={s.source} style={debug ? { minHeight: 0 } : undefined}>
         {fallback ? (
           <textarea
             ref={(el) => {
               input.current = el
             }}
-            aria-label="签到脚本"
+            aria-label={ariaLabel}
             spellCheck={false}
             disabled={disabled}
             value={value}
@@ -166,12 +168,12 @@ export function MonacoSource({
           />
         ) : Editor ? (
           <Editor
-            path="file:///checkin.js"
+            path={debug ? 'file:///operation.js' : 'file:///checkin.js'}
             language="javascript"
             loading={loading}
             theme={dark ? 'checkin-dark' : 'checkin-light'}
             saveViewState={false}
-            options={{ ...options, readOnly: disabled }}
+            options={{ ...options, ariaLabel, readOnly: disabled }}
             value={value}
             onChange={(text) => onChange(text ?? '')}
             onMount={(instance) => {
@@ -183,18 +185,20 @@ export function MonacoSource({
           loading
         )}
       </div>
-      <div className={s.status}>
-        <span>
-          {fallback
-            ? '本地编辑器加载失败，已切换为纯文本'
-            : missingTypes
-              ? 'Puppeteer 类型提示加载失败，请刷新页面'
-              : `第 ${position.lineNumber} 行，第 ${position.column} 列`}
-        </span>
-        <span data-invalid={value.length > 100000}>
-          {value.length.toLocaleString('zh-CN')} / 100,000 字符
-        </span>
-      </div>
+      {(!debug || fallback || missingTypes) && (
+        <div className={s.status}>
+          <span>
+            {fallback
+              ? '本地编辑器加载失败，已切换为纯文本'
+              : missingTypes
+                ? 'Puppeteer 类型提示加载失败，请刷新页面'
+                : `第 ${position.lineNumber} 行，第 ${position.column} 列`}
+          </span>
+          <span data-invalid={value.length > 100000}>
+            {value.length.toLocaleString('zh-CN')} / 100,000 字符
+          </span>
+        </div>
+      )}
     </>
   )
 }

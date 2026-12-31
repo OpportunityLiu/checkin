@@ -60,7 +60,7 @@ export function routeTitle({ tab, view }: Route, ready: boolean) {
     case 'history':
       return '运行记录'
     case 'login':
-      return '手动登录'
+      return '手动操作'
     case 'form':
       return ready && view.taskId ? '编辑任务' : '新建任务'
     case 'editor':

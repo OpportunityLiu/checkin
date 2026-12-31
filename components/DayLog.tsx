@@ -11,7 +11,7 @@ import s from './History.module.css'
 
 function triggerLabel(run: Run) {
   if (run.trigger === 'retry') return '重试 ' + run.retryAttempt
-  if (run.trigger === 'login') return '登录'
+  if (run.trigger === 'login') return '手动操作'
   if (run.trigger === 'manual') return '手动'
   return '定时'
 }

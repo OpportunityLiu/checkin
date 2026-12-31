@@ -6,12 +6,29 @@ function done(result: Result) {
 }
 
 process.once('disconnect', () => process.exit(1))
-process.once('message', async (input: BrowserInput & { loginSocket?: string }) => {
+process.once('message', async (input: BrowserInput & { loginSocket?: string; deadline: number }) => {
   if (input.loginSocket) {
-    const end = new Promise<'stop' | 'finish'>((resolve) => process.once('message', resolve))
-    const result = await interactiveLogin(input, input.loginSocket, end).catch((): Result => ({
+    const end = Promise.withResolvers<'stop' | 'finish'>()
+    let pending: ((vars: Record<string, string>) => void) | undefined
+    process.on('message', (msg) => {
+      if (msg === 'stop' || msg === 'finish') end.resolve(msg)
+      else if (msg && typeof msg === 'object' && 'variables' in msg) {
+        pending?.(msg.variables as Record<string, string>)
+        pending = undefined
+      }
+    })
+    const result = await interactiveLogin(input, input.loginSocket, end.promise, {
+      deadline: input.deadline,
+      variables: () =>
+        new Promise((resolve) => {
+          pending = resolve
+          process.send?.({ kind: 'variables' })
+        }),
+      activity: (idleAt) => process.send?.({ kind: 'activity', idleAt }),
+      executing: (running) => process.send?.({ kind: 'executing', running }),
+    }).catch((): Result => ({
       status: 'failed',
-      message: '手动登录进程异常，请查看本次运行日志',
+      message: '手动操作进程异常，请查看本次运行日志',
     }))
     return done(result)
   }

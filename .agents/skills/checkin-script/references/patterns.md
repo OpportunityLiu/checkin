@@ -38,7 +38,7 @@ try {
   return { status: 'unconfirmed', message: submitted ? '提交后未见结果，请先核实' : '未识别当前状态' }
 }
 if (state === 'manual_required') return { status: state, message: '请人工完成验证' }
-if (state === 'login_required') return { status: state, message: '请在任务中手动登录' }
+if (state === 'login_required') return { status: state, message: '请在任务的「手动操作」中登录' }
 if (state === 'failed') return { status: state, message: '页面明确拒绝签到' }
 if (state !== 'done') return { status: 'unconfirmed', message: '无法核实结果' }
 if (!submitted) return { status: 'already', message: '今日已签到' }

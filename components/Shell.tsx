@@ -109,7 +109,7 @@ export function Status({ run }: { run?: Run }) {
   return (
     <span className={s.status} data-status={value}>
       <Icon aria-hidden size={14} className={value === 'running' ? s.spin : undefined} />
-      {run?.trigger === 'login' ? (value === 'success' ? '登录已结束' : '手动登录 · ' + label) : label}
+      {run?.trigger === 'login' ? (value === 'success' ? '操作已结束' : '手动操作 · ' + label) : label}
     </span>
   )
 }

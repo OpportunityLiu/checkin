@@ -259,11 +259,11 @@ export function TaskTable({
                           />
                           <button
                             className={`${s.secondary} ${s.loginBtn}`}
-                            aria-label={task.id === loginTaskId ? '返回登录' : '手动登录'}
+                            aria-label={task.id === loginTaskId ? '返回操作' : '手动操作'}
                             title={
                               loginTaskId && task.id !== loginTaskId
-                                ? '请先结束当前标签页中的手动登录'
-                                : '在任务浏览器中手动登录'
+                                ? '请先结束当前标签页中的手动操作'
+                                : '打开任务浏览器，登录或调试脚本'
                             }
                             disabled={
                               waiting ||
@@ -273,7 +273,7 @@ export function TaskTable({
                             onClick={() => onLogin(task)}
                           >
                             <LogIn size={15} />
-                            {task.id === loginTaskId ? '返回登录' : '手动登录'}
+                            {task.id === loginTaskId ? '返回操作' : '手动操作'}
                           </button>
                           <button
                             className={`${s.icon} ${s.historyButton}`}

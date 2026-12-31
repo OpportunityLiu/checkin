@@ -7,9 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "assets": "node scripts/monaco.mjs",
-    "dev": "node scripts/monaco.mjs && concurrently -k -n web,worker \"node --import tsx scripts/server.ts --dev\" \"tsx worker/main.ts\"",
-    "build": "node scripts/monaco.mjs && next build --webpack",
+    "assets": "node scripts/monaco.mjs && node scripts/devtools/prepare.mjs",
+    "dev": "pnpm assets && concurrently -k -n web,worker \"node --import tsx scripts/server.ts --dev\" \"tsx worker/main.ts\"",
+    "build": "node scripts/devtools/prepare.mjs && pnpm build:web",
+    "build:web": "node scripts/monaco.mjs && next build --webpack",
     "start": "node --import tsx scripts/server.ts",
     "worker": "tsx worker/main.ts",
     "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
@@ -17,7 +18,6 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "@novnc/novnc": "^1.7.0",
     "cloakbrowser": "0.6.5",
     "lucide-react": "^0.577.0",
     "monaco-editor": "0.52.2",

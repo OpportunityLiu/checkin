@@ -5,6 +5,7 @@ node_modules/
 data/
 coverage/
 public/monaco/
+public/devtools/
 *.tsbuildinfo
 next-env.d.ts
 *.log

@@ -10,7 +10,7 @@
 
 ## 项目结构与验证
 
-- `app/` 和 `components/` 是 Next.js 控制台，`lib/` 管理 SQLite、校验、加密和调度，`worker/` 负责单队列执行、浏览器和手动登录。模板是异步 JS 函数体。保留手动运行、定时任务和登录共用的单浏览器限制。
+- `app/` 和 `components/` 是 Next.js 控制台，`lib/` 管理 SQLite、校验、加密和调度，`worker/` 负责单队列执行、浏览器和手动操作。模板是异步 JS 函数体。保留手动运行、定时任务和登录共用的单浏览器限制。
 - 使用 Node.js 24 和项目锁定的 pnpm。依赖安装用 `pnpm install --frozen-lockfile`。按改动运行 `pnpm typecheck` 和 `pnpm test`。前端、浏览器、容器或部署相关改动还要运行 `docker build -t checkin:local .` 和 `./scripts/test-container.sh checkin:local`。代理测试在临时容器内完成。
 - 安装、升级、入口和任务配置参见 [checkin-setup](.agents/skills/checkin-setup/SKILL.md)。编写和验证模板参见 [checkin-script](.agents/skills/checkin-script/SKILL.md)。更改部署默认值、接口或脚本执行约定时同步检查对应说明和示例。
 - 运行集成测试使用临时数据和本机模拟站点。不要用真实账号或线上签到作为常规测试。新功能补相应回归用例。保留 TypeScript 严格模式、单引号和无分号风格。

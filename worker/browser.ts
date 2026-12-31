@@ -1,13 +1,11 @@
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Script } from 'node:vm'
 import { launchPersistentContext } from 'cloakbrowser/puppeteer'
 import type { Browser, Page } from 'puppeteer-core'
 import type { Outcome, Template } from '../lib/types'
-import { createScriptFetch } from './script-fetch'
-import { describeError, scriptConsole, type Emit } from './logging'
-import { pageCookies } from './page-cookies'
+import { describeError, type Emit } from './logging'
+import { compileTemplate, createScriptRuntime, scriptRedactor } from './script-runtime'
 
 export interface BrowserInput {
   template: Template
@@ -144,65 +142,15 @@ export async function executeBrowser(
   onBrowser?: (pid: number) => void,
 ): Promise<Result> {
   const { template, profileDir, screenshotPath, variables } = input
-  const secrets = Object.values(variables).filter(Boolean)
-  // A header can contain multiple values that might also occur separately in logs.
-  for (const [key, value] of Object.entries(variables)) {
-    if (key.toLowerCase() !== 'cookie') continue
-    for (const pair of value.split(';')) {
-      const part = pair.slice(pair.indexOf('=') + 1).trim()
-      if (part.length >= 6) secrets.push(part)
-    }
-  }
-  const hidden = [
-    ...new Set(
-      secrets.flatMap((secret) => [
-        secret,
-        encodeURIComponent(secret.toWellFormed()),
-        JSON.stringify(secret).slice(1, -1),
-      ]),
-    ),
-  ].sort((a, b) => b.length - a.length)
-  const hideCookie = (pair: string) => {
-    const value = pair.slice(pair.indexOf('=') + 1).trim()
-    // Short flag values (0, 1, etc.) also occur in timestamps and balances.
-    for (const secret of value.length >= 6 ? [pair, value] : [pair]) {
-      if (!secret || hidden.includes(secret)) continue
-      secrets.push(secret)
-      for (const item of [
-        secret,
-        encodeURIComponent(secret.toWellFormed()),
-        JSON.stringify(secret).slice(1, -1),
-      ]) {
-        if (!hidden.includes(item)) hidden.push(item)
-      }
-      hidden.sort((a, b) => b.length - a.length)
-    }
-  }
-  const redact = (value: string) => {
-    for (const secret of hidden) value = value.replaceAll(secret, '***')
-    // Raw header strings and URL credentials can also appear in thrown errors.
-    return value
-      .replace(/\b((?:set-)?cookie|(?:proxy-)?authorization)\s*:\s*[^\r\n]*/gi, '$1: ***')
-      .replace(
-        /([?&](?:token|password|access_token|refresh_token|auth|api_key|formhash|key|secret|csrf_token)=)[^&#\s]*/gi,
-        '$1***',
-      )
-  }
-  const output = scriptConsole(log, redact)
+  const redaction = scriptRedactor(variables)
+  let runtime: Awaited<ReturnType<typeof createScriptRuntime>> | undefined
   let browser: Browser | undefined
   let page: Page | undefined
   let blocked = () => false
   let result: Result
-  const requests = new AbortController()
   try {
     const url = pageUrl(template.url)
-    const script = new Script(
-      '(async function(page, vars, log) {\n' + template.script + '\n})(page, vars, log)',
-      {
-        filename: 'checkin.js',
-        lineOffset: -1,
-      },
-    )
+    const script = compileTemplate(template.script)
     log('启动浏览器')
     try {
       browser = await launch(profileDir)
@@ -230,51 +178,14 @@ export async function executeBrowser(
       }
     } else {
       log(direct ? '按模板设置直接执行脚本' : '入口已打开，执行模板脚本')
-      const activePage = page
-      const fetch = createScriptFetch(
-        {
-          url: () => (activePage.url() === 'about:blank' ? url.href : activePage.url()),
-        },
-        requests.signal,
-        await pageCookies(activePage, url, hideCookie),
-      )
-      const value = await script.runInNewContext(
-        {
-          page,
-          vars: Object.freeze({ ...variables }),
-          log: output.log,
-          console: output,
-          setTimeout,
-          clearTimeout,
-          fetch,
-          Request,
-          Response,
-          Headers,
-          FormData,
-          Blob,
-          File,
-          AbortSignal,
-          AbortController,
-          DOMException,
-          ReadableStream,
-          WritableStream,
-          TransformStream,
-          TextEncoder,
-          TextDecoder,
-          crypto: globalThis.crypto,
-          atob,
-          btoa,
-          URL,
-          URLSearchParams,
-        },
-        { timeout: 5000, contextCodeGeneration: { strings: false, wasm: false } },
-      )
+      runtime = await createScriptRuntime(page, url, variables, log, redaction)
+      const value = await runtime.run(script)
       result = asResult(value)
     }
   } catch (error) {
     result = { status: 'failed', message: '执行异常：' + describeError(error) }
   } finally {
-    requests.abort()
+    runtime?.dispose()
   }
 
   try {
@@ -283,13 +194,14 @@ export async function executeBrowser(
       if (await needsHuman(page).catch(() => false)) return manual
       if (screenshotPath && (result.status === 'failed' || result.status === 'unconfirmed')) {
         try {
-          if (!(await saveFailure(page, screenshotPath, secrets))) log('页面包含任务变量，已跳过截图')
+          if (!(await saveFailure(page, screenshotPath, redaction.secrets)))
+            log('页面包含任务变量，已跳过截图')
         } catch {
           log('未能保存失败截图')
         }
       }
     }
-    return { status: result.status, message: redact(result.message) }
+    return { status: result.status, message: redaction.redact(result.message) }
   } finally {
     await browser?.close().catch(() => log('浏览器关闭异常'))
   }

@@ -315,7 +315,7 @@ test('取消执行只返回状态，已写入的完整日志仍在详情内', (t
   assert.equal(final.logs[0].message, message)
 })
 
-test('手动登录与签到共用浏览器队列和任务资料，不吞掉登录期间到点的调度', (t) => {
+test('手动操作与签到共用浏览器队列和任务资料，不吞掉操作期间到点的调度', (t) => {
   let now = at('07:59:57')
   t.mock.method(Date, 'now', () => now)
   const { db, payload, template } = setup(t)
@@ -341,11 +341,14 @@ test('手动登录与签到共用浏览器队列和任务资料，不吞掉登�
   assert.equal(input.template.script, '')
   assert.equal(input.screenshotPath, undefined)
   assert.deepEqual(input.variables, {})
+  assert.throws(() => db.operationVariables(run.id), /调试会话已结束/)
   db.setLoginReady(run.id)
+  assert.deepEqual(db.operationVariables(run.id), payload.variables)
   now = at('08:00:01')
   db.scheduleDue()
   assert.equal(db.task(task.id).nextAt, at('08:00'))
   db.finishLogin(run.id, login.token)
+  assert.throws(() => db.operationVariables(run.id), /调试会话已结束/)
   assert.equal(db.claim('worker'), undefined)
   db.finish(run.id, 'success', '已保存')
   db.scheduleDue()
@@ -361,7 +364,7 @@ test('手动登录与签到共用浏览器队列和任务资料，不吞掉登�
   assert.equal(db.loginAuthorized(scheduled.id, login.token), false)
 })
 
-test('手动登录 API 仅在创建时返回授权，保存需同源且匹配就绪的登录窗口', async (t) => {
+test('手动操作 API 仅在创建时返回授权，保存需同源且匹配就绪的操作窗口', async (t) => {
   const { db, payload } = setup(t)
   const origin = process.env.CHECKIN_ORIGIN || 'http://127.0.0.1:8924'
   const task = db.saveTask({ ...payload, screenshot: true, enabled: false })
@@ -431,7 +434,7 @@ test('手动登录 API 仅在创建时返回授权，保存需同源且匹配就
   assert.equal(db.db.prepare('SELECT * FROM login_sessions').get(), undefined)
 })
 
-test('手动登录取消、排队超时及 Worker 中断后撤销授权，旧授权不会跨运行复用', (t) => {
+test('手动操作取消、排队超时及 Worker 中断后撤销授权，旧授权不会跨运行复用', (t) => {
   const { db, payload } = setup(t)
   const task = db.saveTask(payload)
   db.acquire('worker')
@@ -891,7 +894,7 @@ test('清除和删除任务都会清理上次中断的旧资料，不碰其他�
   }
 })
 
-test('清除浏览器存储要求同源和当前版本，排队、运行或手动登录期间拒绝清除', async (t) => {
+test('清除浏览器存储要求同源和当前版本，排队、运行或手动操作期间拒绝清除', async (t) => {
   const { db, payload } = setup(t)
   const task = db.saveTask(payload)
   const origin = process.env.CHECKIN_ORIGIN || 'http://127.0.0.1:8924'

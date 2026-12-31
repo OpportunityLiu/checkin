@@ -1,7 +1,7 @@
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 
-// Private to this Checkin installation. No RFB listener on the network.
+// Private to this Checkin installation. The Web and Worker share this socket through the local data volume.
 export function desktopSocket(dir: string, runId: number) {
   return join(dir, 'desktop-' + runId + '.sock')
 }

@@ -2,6 +2,7 @@ import { fork } from 'node:child_process'
 import { join } from 'node:path'
 import { rmSync } from 'node:fs'
 import { desktopSocket, pasteSocket } from '../lib/desktop'
+import { commandTimeout, idleTimeout, operationTimeout } from '../lib/operation'
 import { fileURLToPath } from 'node:url'
 import type { Store } from '../lib/store'
 import { retryNotice } from '../lib/schedule'
@@ -12,6 +13,9 @@ import { runLogger, type Level } from './logging'
 type ChildMessage =
   | { kind: 'browser'; pid: number }
   | { kind: 'ready' }
+  | { kind: 'variables' }
+  | { kind: 'activity'; idleAt: number }
+  | { kind: 'executing'; running: boolean }
   | { kind: 'log'; message: string; level: Level }
   | ({ kind: 'result' } & Result)
 function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
@@ -20,6 +24,27 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
     process.kill(-pid, signal)
   } catch {
     /* already stopped */
+  }
+}
+
+// Keep all deadlines in the parent. An unresponsive child cannot extend them.
+export function operationClock(startedAt: number) {
+  const deadline = startedAt + operationTimeout
+  let idleAt = Date.now() + idleTimeout
+  let commandAt = Infinity
+  return {
+    deadline,
+    activity(until: number) {
+      idleAt = Math.min(until, Date.now() + idleTimeout)
+    },
+    executing(running: boolean) {
+      commandAt = running ? Date.now() + commandTimeout : Infinity
+    },
+    expired(now: number) {
+      if (now >= deadline) return '手动操作已满 60 分钟，窗口已关闭'
+      if (now >= idleAt) return '连续 15 分钟无操作，窗口已关闭'
+      if (now >= commandAt) return '调试命令超过 120 秒，窗口已关闭，请核对站点状态'
+    },
   }
 }
 
@@ -81,12 +106,12 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
           socket ? 5000 : 2200,
         )
       }
-      const timeout = setTimeout(
-        () => terminate(socket ? '手动登录超过 10 分钟，窗口已关闭' : '执行超时，请核实站点结果'),
-        socket ? 600_000 : timeoutMs,
-      )
+      const clock = socket ? operationClock(run.startedAt ?? Date.now()) : undefined
+      const timeout = socket ? undefined : setTimeout(() => terminate('执行超时，请核实站点结果'), timeoutMs)
       const check = setInterval(() => {
+        const expired = clock?.expired(Date.now())
         if (signal.aborted) terminate('Worker 已停止，请核实站点结果')
+        else if (expired) terminate(expired)
         else {
           const current = store.runHeader(run.id, true)
           if (current.cancelRequested || current.status !== 'running') terminate('已取消')
@@ -100,6 +125,15 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
         if (msg.kind === 'browser') browserPid = msg.pid
         if (stopped) return
         if (msg.kind === 'ready' && socket) store.setLoginReady(run.id)
+        if (msg.kind === 'activity') clock?.activity(msg.idleAt)
+        if (msg.kind === 'executing') clock?.executing(msg.running)
+        if (socket && msg.kind === 'variables' && child.connected && !closing) {
+          try {
+            child.send({ variables: store.operationVariables(run.id) })
+          } catch {
+            terminate('无法初始化调试变量，请检查任务状态和变量密钥')
+          }
+        }
         if (msg.kind === 'log') {
           // Only the executor's sanitized messages reach either destination.
           output(msg.level, msg.message)
@@ -122,7 +156,7 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
             },
         )
       })
-      child.send({ ...input, loginSocket: socket })
+      child.send({ ...input, loginSocket: socket, deadline: clock?.deadline })
     })
   } catch {
     result = { status: 'failed', message: '无法初始化任务，请检查执行环境及变量密钥' }
