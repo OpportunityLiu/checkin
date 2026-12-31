@@ -3,16 +3,10 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm install -g pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-# Revalidate npm's dist-tag even on cached builds. Share this one resolution
-# between type checking and production dependencies, keeping other packages locked.
-ADD https://registry.npmjs.org/cloakbrowser/latest /tmp/cloakbrowser.json
-RUN pnpm update --lockfile-only --latest cloakbrowser \
-    && pnpm install --frozen-lockfile \
-    && node -e "const v=require('./node_modules/cloakbrowser/package.json').version; require('node:assert').strictEqual(v,require('/tmp/cloakbrowser.json').version); console.log('CloakBrowser SDK',v)"
+RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
 COPY . .
-COPY --from=deps /app/pnpm-lock.yaml ./
 RUN pnpm build && rm -rf .next/cache
 
 FROM deps AS prod-deps

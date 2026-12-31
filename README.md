@@ -73,17 +73,17 @@ docker build -t checkin:local .
 ./scripts/test-container.sh
 ```
 
-每次 Docker 构建都向 npm 检查 `cloakbrowser@latest`，版本变化时刷新该 SDK 的依赖，构建和运行共用同一份解析结果。CI 会核对两种架构的 SDK 版本一致。公开镜像包含 SDK 和独立的开源 [DevTools 前端](https://www.npmjs.com/package/chrome-devtools-ui)，构建无需密钥，浏览器内核由部署方按 [CloakBrowser 内核许可](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md) 下载。
+CloakBrowser SDK 由 `package.json` 和 `pnpm-lock.yaml` 固定版本，随 Checkin 发版升级。Docker 构建直接使用仓库锁文件。公开镜像包含 SDK 和独立的开源 [DevTools 前端](https://www.npmjs.com/package/chrome-devtools-ui)，构建无需密钥，浏览器内核由部署方按 [CloakBrowser 内核许可](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md) 下载。
 
 `./scripts/test-container.sh` 先检查生产镜像，再联网安装 Debian Chromium 到单独的测试镜像层。浏览器测试使用断网临时容器、本地模拟站点和临时 SQLite 库，不需要密钥，也不发布端口。测试检查实际浏览器进程路径，验证手动和定时任务依次运行，并覆盖手动操作的键盘输入、断线重连、资料复用、取消、日志脱敏和 Monaco 保存。脚本可接收镜像名作为第一个参数。
 
 容器内的临时代理会校验测试身份，覆盖未认证请求、SSE 事件、任务开关、版本冲突和手动操作的 WebSocket 连接。宿主机无需另装代理。
 
-Worker 将内核缓存在数据目录下的 `browser-cache/`，容器内默认为 `/data/browser-cache`。SDK 会缓存版本检查结果，短时间内重启可复用下载。任务和手动操作使用已准备好的内核。更新 SDK 需要重新构建或拉取镜像，更新内核可等队列空闲后重启 Worker。
+Worker 启动时检查最新稳定内核，并将内核缓存在数据目录下的 `browser-cache/`，容器内默认为 `/data/browser-cache`。SDK 会缓存版本检查结果，短时间内重启可复用下载。任务和手动操作使用已准备好的内核。要检查内核更新，可在队列空闲后重启 Worker，无需重新构建镜像。
 
 ### 在本地开发
 
-使用普通用户运行，确保主机支持 Chromium 沙箱。先在 Worker 的环境中设置 `CLOAKBROWSER_LICENSE_KEY` 或用 `CHECKIN_BROWSER_PATH` 指定本地 Chromium。`pnpm dev` 会准备 Monaco 和 DevTools，同时启动 Web 和 Worker。源码安装使用仓库锁文件，按需运行 `pnpm update --latest cloakbrowser` 刷新 SDK。可用 `CLOAKBROWSER_CACHE_DIR` 覆盖内核缓存目录。
+使用普通用户运行，确保主机支持 Chromium 沙箱。先在 Worker 的环境中设置 `CLOAKBROWSER_LICENSE_KEY` 或用 `CHECKIN_BROWSER_PATH` 指定本地 Chromium。`pnpm dev` 会准备 Monaco 和 DevTools，同时启动 Web 和 Worker。可用 `CLOAKBROWSER_CACHE_DIR` 覆盖内核缓存目录。
 
 ```sh
 pnpm install --frozen-lockfile

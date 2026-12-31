@@ -189,7 +189,7 @@ importers:
         specifier: ^4.7.0
         version: 4.7.0(monaco-editor@0.52.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       cloakbrowser:
-        specifier: latest
+        specifier: 0.8.1
         version: 0.8.1(puppeteer-core@26.1.0)
       lucide-react:
         specifier: ^0.577.0

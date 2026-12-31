@@ -33,8 +33,6 @@ jobs:
     outputs:
       amd64: ${{ steps.stage.outputs.amd64 }}
       arm64: ${{ steps.stage.outputs.arm64 }}
-      sdk_amd64: ${{ steps.stage.outputs.sdk_amd64 }}
-      sdk_arm64: ${{ steps.stage.outputs.sdk_arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,8 +60,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./scripts/image-tag.sh "$GITHUB_REF" >/dev/null
-          sdk=$(docker run --rm --network none checkin:ci node -p "require('./node_modules/cloakbrowser/package.json').version")
-          echo "sdk_${{ matrix.arch }}=$sdk" >> "$GITHUB_OUTPUT"
           # Export the exact tested image, without rebuilding or assigning a public tag.
           layout="$RUNNER_TEMP/checkin"
           skopeo copy docker-daemon:checkin:ci "oci:$layout:ci"
@@ -92,13 +88,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AMD64: ${{ needs.checkin.outputs.amd64 }}
           ARM64: ${{ needs.checkin.outputs.arm64 }}
-          SDK_AMD64: ${{ needs.checkin.outputs.sdk_amd64 }}
-          SDK_ARM64: ${{ needs.checkin.outputs.sdk_arm64 }}
         shell: bash
         run: |
           [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$ARM64" =~ ^sha256:[0-9a-f]{64}$ && "$AMD64" != "$ARM64" ]]
-          [[ -n "$SDK_AMD64" && "$SDK_AMD64" == "$SDK_ARM64" ]]
-          printf 'CloakBrowser SDK `%s` on both architectures\n' "$SDK_AMD64" >> "$GITHUB_STEP_SUMMARY"
           repo="ghcr.io/${GITHUB_REPOSITORY,,}"
           tag=$(./scripts/image-tag.sh "$GITHUB_REF")
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

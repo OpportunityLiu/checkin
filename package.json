@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "cloakbrowser": "latest",
+    "cloakbrowser": "0.8.1",
     "lucide-react": "^0.577.0",
     "monaco-editor": "0.52.2",
     "next": "16.5.1",
