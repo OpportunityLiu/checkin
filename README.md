@@ -14,6 +14,8 @@
 
 支持 Linux **amd64** 和 **arm64**。两种架构使用同一个镜像标签，Docker 自动选择对应版本。在安装了 Docker 和 Compose 的主机上，从仓库根目录执行以下命令。保留 [Compose 样例](deploy/compose.example.yml) 和 [seccomp 配置](deploy/chromium-seccomp.json) 在同一目录。
 
+**首次安装或从旧镜像升级**，请先在 `deploy/.env` 里设置 `CLOAKBROWSER_LICENSE_KEY`，可参考 [.env.example](deploy/.env.example)。[CloakBrowser 免费密钥](https://cloakbrowser.dev/free)支持一个并发会话，适合 Checkin 的单浏览器队列。已有 Compose 文件需把这个变量传给执行器所在的服务。请勿将密钥放进模板、镜像或仓库。
+
 ```sh
 cd deploy
 docker compose -f compose.example.yml config --quiet
@@ -21,7 +23,9 @@ docker compose -f compose.example.yml up -d
 docker compose -f compose.example.yml ps
 ```
 
-打开 [本机控制台](http://127.0.0.1:8924)，确认执行器在线。默认只监听宿主机回环地址，使用命名卷 `checkin-data` 持久化 `/data`。如需配置端口、[时区和浏览器语言](#服务时区)或反向代理，在 `deploy/` 参考 [.env.example](deploy/.env.example) 创建 `.env` 并重新运行上面的 `up -d`。远程访问前请先配置[入口认证](#入口认证与存储)。
+打开 [本机控制台](http://127.0.0.1:8924)，确认执行器在线。Worker 启动时通过官方 SDK 检查最新稳定内核，首次使用需要联网下载并验证签名和校验和。准备期间 Web 可用，任务会等到浏览器就绪后执行。日志中的「浏览器已就绪」会显示当前内核版本。准备失败时每 60 秒重试一次，修正环境变量后请重新创建容器。
+
+默认只监听宿主机回环地址，使用命名卷 `checkin-data` 持久化 `/data`。如需配置端口、[时区和浏览器语言](#服务时区)或反向代理，修改 `deploy/.env` 后重新运行上面的 `up -d`。远程访问前请先配置[入口认证](#入口认证与存储)。
 
 [GitHub Actions](.github/workflows/image.yml) 在拉取请求和推送时，分别在 amd64 和 arm64 主机上构建镜像并执行离线浏览器测试。两个架构都通过后，才会为 `main` 的最新提交更新 `latest`。推送 Git 标签会发布同名镜像标签，保留前导 `v`，不会移动 `latest`。请使用符合 Docker 标签格式的名称，`latest` 保留给主分支。可用 `docker buildx imagetools inspect ghcr.io/opportunityliu/checkin:latest` 查看镜像支持的平台。
 
@@ -35,7 +39,7 @@ docker compose -f compose.example.yml ps
 | --- | --- | --- |
 | 省略或 `["all"]` | 同时启动 Web 和 Worker | 容器内 3000，合并输出 |
 | `["web"]` | 控制台、API、事件流和手动操作 WebSocket | 容器内 3000，配置 `CHECKIN_ORIGIN` |
-| `["worker"]` | 调度、队列、浏览器和手动操作画面 | 无需发布端口，任务和浏览器日志在这里 |
+| `["worker"]` | 调度、队列、浏览器和手动操作画面 | 在这里设置 `CLOAKBROWSER_LICENSE_KEY`，无需发布端口 |
 
 新装时用[分离部署示例](deploy/compose.split.example.yml)替换单容器示例。以下命令在 `deploy/` 目录内执行。
 
@@ -69,17 +73,17 @@ docker build -t checkin:local .
 ./scripts/test-container.sh
 ```
 
-镜像固定使用 CloakBrowser SDK `0.6.5`，amd64 内核版本为 `146.0.7680.177.5`，arm64 为 `146.0.7680.177.3`。两者均无需注册或配置浏览器密钥。构建时 SDK 下载并校验内核签名和哈希，内核随镜像安装在 `/opt/cloakbrowser`。运行时关闭自动更新，也不需要在首次执行时下载浏览器。
+每次 Docker 构建都向 npm 检查 `cloakbrowser@latest`，版本变化时刷新该 SDK 的依赖，构建和运行共用同一份解析结果。CI 会核对两种架构的 SDK 版本一致。公开镜像包含 SDK 和独立的开源 [DevTools 前端](https://www.npmjs.com/package/chrome-devtools-ui)，构建无需密钥，浏览器内核由部署方按 [CloakBrowser 内核许可](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md) 下载。
 
-`./scripts/test-container.sh` 在断网临时容器中使用镜像自带的 CloakBrowser、本地模拟站点和临时 SQLite 库，不发布端口。测试检查实际浏览器进程路径，验证手动和定时任务依次运行，并覆盖手动操作的键盘输入、断线重连、资料复用、取消、日志脱敏和 Monaco 保存。脚本可接收镜像名作为第一个参数。
+`./scripts/test-container.sh` 先检查生产镜像，再联网安装 Debian Chromium 到单独的测试镜像层。浏览器测试使用断网临时容器、本地模拟站点和临时 SQLite 库，不需要密钥，也不发布端口。测试检查实际浏览器进程路径，验证手动和定时任务依次运行，并覆盖手动操作的键盘输入、断线重连、资料复用、取消、日志脱敏和 Monaco 保存。脚本可接收镜像名作为第一个参数。
 
 容器内的临时代理会校验测试身份，覆盖未认证请求、SSE 事件、任务开关、版本冲突和手动操作的 WebSocket 连接。宿主机无需另装代理。
 
-内核版本固定后不会自动获得后续安全修复。请限于可信且允许自动化的页面，升级版本时重新构建镜像并执行回归测试。
+Worker 将内核缓存在数据目录下的 `browser-cache/`，容器内默认为 `/data/browser-cache`。SDK 会缓存版本检查结果，短时间内重启可复用下载。任务和手动操作使用已准备好的内核。更新 SDK 需要重新构建或拉取镜像，更新内核可等队列空闲后重启 Worker。
 
 ### 在本地开发
 
-使用普通用户运行，确保主机支持 Chromium 沙箱。`pnpm dev` 会同时启动 Web 和 Worker。Linux 源码开发及构建时会准备 Monaco 和 DevTools，首次需要下载浏览器。可将 `CLOAKBROWSER_CACHE_DIR` 指向同一个缓存目录供构建和运行复用。
+使用普通用户运行，确保主机支持 Chromium 沙箱。先在 Worker 的环境中设置 `CLOAKBROWSER_LICENSE_KEY` 或用 `CHECKIN_BROWSER_PATH` 指定本地 Chromium。`pnpm dev` 会准备 Monaco 和 DevTools，同时启动 Web 和 Worker。源码安装使用仓库锁文件，按需运行 `pnpm update --latest cloakbrowser` 刷新 SDK。可用 `CLOAKBROWSER_CACHE_DIR` 覆盖内核缓存目录。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -149,7 +153,7 @@ title
 
 容器自带 Xvfb 和 xauth，源码运行需在 Linux Worker 安装这两个组件。左侧通过 Chrome DevTools Protocol（CDP）显示网页内容，浏览器原生对话框和系统窗口不在画面内。DevTools 与网页画面使用独立的页面连接，初次展开时回放内存中有限的首批网络事件。仅支持当前页及其关联的框架和工作线程，部分浏览器级功能不可用。
 
-DevTools 使用镜像内 Chromium 146 的前端构建，按[对应资源清单](scripts/devtools/resources.txt)离线打包。更新 Chromium 时同步核对清单和[上游许可](scripts/devtools/LICENSE)。反向代理需要保护 `/devtools/` 静态资源，并允许同源嵌入 `/devtools/inspector.html`。对 `/api/runs/{id}/` 下的 `desktop`、`devtools`、`repl` 三个 WebSocket 路径沿用入口认证。无需开放浏览器调试端口。临时连接凭证只在发起窗口的标签页中保存，结束后失效。
+DevTools 的[静态前端](scripts/devtools/prepare.mjs)在构建时独立打包并保留[上游许可](scripts/devtools/LICENSE)。反向代理需要保护 `/devtools/` 静态资源，并允许同源嵌入 `/devtools/inspector.html`。对 `/api/runs/{id}/` 下的 `desktop`、`devtools`、`repl` 三个 WebSocket 路径沿用入口认证。无需开放浏览器调试端口。临时连接凭证只在发起窗口的标签页中保存，结束后失效。
 
 ## 编写模板
 

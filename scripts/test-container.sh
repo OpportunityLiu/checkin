@@ -4,6 +4,24 @@ set -eu
 cd "$(dirname "$0")/.."
 image="${1:-checkin:local}"
 ./tests/image-tags.sh
+# Keep CI independent of private license keys. Only the disposable test layer
+# adds Debian Chromium. The original image is the one published by CI.
+docker run --rm --network none "$image" node --input-type=module -e '
+  import assert from "node:assert/strict"
+  import { binaryInfo } from "cloakbrowser"
+  assert.equal(binaryInfo().installed, false)
+  assert.equal(process.env.CLOAKBROWSER_LICENSE_KEY, undefined)
+  assert.equal(binaryInfo().platform, "linux-" + process.arch)
+'
+image=$(docker build -q --build-arg "CHECKIN_IMAGE=$image" - <<'EOF'
+ARG CHECKIN_IMAGE
+FROM ${CHECKIN_IMAGE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-l10n && rm -rf /var/lib/apt/lists/*
+ENV CHECKIN_BROWSER_PATH=/usr/lib/chromium/chromium
+USER node
+EOF
+)
 ./tests/split-smoke.sh "$image"
 run_checkin_test() {
   docker run --rm --network none --shm-size 512m \

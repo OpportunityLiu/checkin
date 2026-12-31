@@ -14,6 +14,9 @@ fi
 
 case "${1:-all}" in
   all) exec node scripts/start.mjs ;;
-  web) exec node --import tsx scripts/server.ts --container ;;
+  web)
+    unset CLOAKBROWSER_LICENSE_KEY
+    exec node --import tsx scripts/server.ts --container
+    ;;
   worker) exec node --import tsx worker/main.ts ;;
 esac

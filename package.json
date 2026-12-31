@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "cloakbrowser": "0.6.5",
+    "cloakbrowser": "latest",
     "lucide-react": "^0.577.0",
     "monaco-editor": "0.52.2",
     "next": "16.5.1",
@@ -35,6 +35,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/ws": "^8.18.2",
+    "chrome-devtools-ui": "1.0.1784395",
     "concurrently": "^9.2.1",
     "typescript": "~5.9.3"
   },

@@ -4,7 +4,6 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { strict as assert } from 'node:assert'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
-import { binaryInfo } from 'cloakbrowser'
 import puppeteer from 'puppeteer-core'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -32,12 +31,8 @@ const article = (id) => `dialog[open] article[data-run-id="${id}"]`
 const clearStorage = 'dialog[open] ::-p-aria([name="清除浏览器存储"][role="button"])'
 const morning = { time: '08:00', sigma: 20, tau: 20, before: 60, after: 120 }
 const evening = { time: '19:30', sigma: 8, tau: 15, before: 20, after: 40 }
-const bundled = binaryInfo()
-const linuxVersions = { x64: '146.0.7680.177.5', arm64: '146.0.7680.177.3' }
-assert.equal(bundled.platform, 'linux-' + process.arch)
-assert.equal(bundled.version, linuxVersions[process.arch], '浏览器版本与目标架构不匹配')
-assert.equal(bundled.installed, true, '镜像未包含浏览器')
-assert.equal(bundled.tier, 'free')
+const executablePath = process.env.CHECKIN_BROWSER_PATH
+assert.ok(executablePath && existsSync(executablePath), '需要本地测试浏览器')
 // A fork briefly inherits the browser's entire command line before exec
 // adds --type. Count independent roots, not those transient child processes.
 function activeBrowsers() {
@@ -635,7 +630,7 @@ async function verifyRetry(page, add, click) {
 
 async function verifyConsole(add, first, templateId) {
   const browser = await puppeteer.launch({
-    executablePath: bundled.binaryPath,
+    executablePath,
     pipe: true,
     defaultViewport: { width: 1280, height: 875 },
   })
@@ -988,7 +983,7 @@ try {
     const browsers = activeBrowsers()
     assert.ok(browsers.length <= 1, '手动与定时任务同时占用了浏览器 ' + JSON.stringify(browsers))
     for (const { pid, executable } of browsers) {
-      assert.equal(executable, bundled.binaryPath)
+      assert.equal(executable, executablePath)
       observed.add(pid)
     }
     assert.ok(snapshot.runs.filter((r) => r.status === 'running').length <= 1)
@@ -1040,9 +1035,7 @@ try {
   await waitFor(async () => (await call('state')).runs.some((r) => r.id === rerun.id && r.endedAt))
   assert.equal((await call('tasks/' + manual.id + '/runs'))[0].status, 'success')
   console.log(
-    'PASS: production UI, API, worker, CloakBrowser ' +
-      bundled.version +
-      ', redaction and single-browser manual + timer queue',
+    'PASS: production UI, API, worker, local Chromium, redaction and single-browser manual + timer queue',
   )
   await verifyConsole(add, first, template.id)
   const stale = await proxy.request('/api/tasks/' + timed.id, {

@@ -29,6 +29,7 @@ services:
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
       LOCALE: "${LOCALE:-zh-CN}"
+      CLOAKBROWSER_LICENSE_KEY: "${CLOAKBROWSER_LICENSE_KEY:-}"
     shm_size: 512m
     cap_add:
       - SYS_CHROOT

@@ -1,5 +1,4 @@
 import { fork } from 'node:child_process'
-import { join } from 'node:path'
 import { rmSync } from 'node:fs'
 import { desktopSocket, pasteSocket } from '../lib/desktop'
 import { commandTimeout, idleTimeout, operationTimeout } from '../lib/operation'
@@ -8,6 +7,7 @@ import type { Store } from '../lib/store'
 import { retryNotice } from '../lib/schedule'
 import type { Run } from '../lib/types'
 import type { Result } from './browser'
+import { browserCacheDir } from './browser-install'
 import { browserLocale } from './locale'
 import { runLogger, type Level } from './logging'
 
@@ -66,7 +66,7 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
       NODE_ENV: process.env.NODE_ENV || 'production',
       LOCALE: browserLocale,
       CLOAKBROWSER_AUTO_UPDATE: 'false',
-      CLOAKBROWSER_CACHE_DIR: process.env.CLOAKBROWSER_CACHE_DIR || join(store.dir, 'browser-cache'),
+      CLOAKBROWSER_CACHE_DIR: browserCacheDir(store.dir),
     }
     for (const key of [
       'PATH',
@@ -78,6 +78,12 @@ export async function executeRun(store: Store, run: Run, signal: AbortSignal, ti
       'CLOAKBROWSER_BINARY_PATH',
     ]) {
       if (process.env[key]) env[key] = process.env[key]
+    }
+    if (env.CHECKIN_BROWSER_PATH || env.CLOAKBROWSER_BINARY_PATH) {
+      // Stock Linux Chromium reads the platform locale instead of the SDK option.
+      if (process.platform === 'linux') env.LANG = browserLocale.replaceAll('-', '_') + '.UTF-8'
+    } else {
+      env.CLOAKBROWSER_LICENSE_KEY = process.env.CLOAKBROWSER_LICENSE_KEY?.trim()
     }
     const child = fork(fileURLToPath(new URL('./child.ts', import.meta.url)), [], {
       execArgv: ['--import', 'tsx'],

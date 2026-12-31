@@ -12,7 +12,8 @@ description: 安装、升级和配置 OpportunityLiu/checkin 浏览器签到服�
 1. 确认 Docker 主机为 Linux amd64 或 arm64，并已安装 Compose。两种架构共用镜像标签，按主机架构自动拉取。固定旧标签时先用 `docker buildx imagetools inspect` 检查它是否包含目标平台。使用现有源码，缺少时可用 `gh repo clone OpportunityLiu/checkin` 获取。以下命令从仓库根目录开始，需保留 `deploy/compose.example.yml` 与同目录的 `chromium-seccomp.json`。
 2. 默认镜像为 `ghcr.io/opportunityliu/checkin:latest`，单实例，命名卷持久化到 `/data`。检查项目名 `checkin` 和本机端口 8924 是否冲突。要更改端口，在 `deploy/.env` 设 `CHECKIN_PORT`。按需参考 `deploy/.env.example`，保留已有配置。
 3. 在 `deploy/.env` 中用 `TZ` 设置服务和任务浏览器共用的 IANA 时区，默认 `Asia/Shanghai`。Web 和 Worker 必须使用同一时区。更换时区后，已有时间点保留当地日期和时分秒，已错过的触发点不补跑。用 `LOCALE` 单独设置手动操作和自动任务的浏览器语言，默认 `zh-CN`，接受 `en-US` 等 BCP 47 标签。分离部署时只需给 Worker 设置 `LOCALE`。
-4. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
+4. 新装和升级前确认服务已配置 `CLOAKBROWSER_LICENSE_KEY`。可在本机私有的 `deploy/.env` 中填写[免费密钥](https://cloakbrowser.dev/free)。已有 Compose 需要向单容器或分离部署的 Worker 传入同名变量。只检查是否配置，避免将密钥或展开后的配置打印到日志。
+5. 本机使用默认仅监听回环地址。要远程使用，先按下节配置入口。应用没有用户系统，能编辑脚本的人可以操作浏览器和读取任务变量。
 
 ```sh
 cd deploy
@@ -35,6 +36,8 @@ curl -fsS 'http://127.0.0.1:8924/api/state?summary=1' |
 - 切换前停掉旧服务，备份并沿用原项目名和数据挂载。确保旧服务不会自动启动，避免重复执行器。升级、备份和回滚都要同时处理两端，回退旧版时还原对应的启动命令。分别检查两个服务状态及实际版本，确认控制台显示执行器在线。
 
 ## 入口和故障定位
+
+- 镜像构建时解析最新 CloakBrowser SDK。Worker 启动时检查稳定内核并缓存到 `/data/browser-cache`，首次下载需要联网。看到「浏览器已就绪」后再核对执行器在线。准备失败时每 60 秒重试，检查授权变量、出站网络、磁盘和缓存目录权限。修改环境变量后需重新创建对应容器。
 
 - 远程入口用 HTTPS 和统一认证保护整个站点。将 `CHECKIN_ORIGIN` 设为实际外部来源，例如 `https://checkin.example.com`，含非默认端口，不含路径。宿主机代理可连 `127.0.0.1:8924`，独立容器可在隔离网络访问 `checkin:3000`。避免暴露未认证的后端和浏览器调试端口。
 - 仅改端口时保留现有镜像版本，注意示例的 `pull_policy: always` 会拉取镜像。已有配置若写死了端口，设置 `CHECKIN_PORT` 无效。应在原管理工具中修改映射，例如 `127.0.0.1:9200:3000`，同步调整宿主机代理上游。外部网址未变时保留原来的外部来源。

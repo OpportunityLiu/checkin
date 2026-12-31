@@ -23,7 +23,7 @@ export function describeError(error: unknown): string {
 }
 
 const privateField =
-  /^(?:cookie|set-cookie|(?:proxy-)?authorization|password|passwd|secret|(?:x-)?api[-_]?key|formhash|(?:.*[-_])?token|accessToken|refreshToken|csrfToken)$/i
+  /^(?:cookie|set-cookie|(?:proxy-)?authorization|password|passwd|secret|(?:x-)?api[-_]?key|cloakbrowser_license_key|formhash|(?:.*[-_])?token|accessToken|refreshToken|csrfToken)$/i
 export function formatValue(value: unknown): string {
   try {
     if (types.isNativeError(value)) return describeError(value)

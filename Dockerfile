@@ -3,17 +3,17 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm install -g pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
-
-FROM deps AS browser
-ENV CLOAKBROWSER_CACHE_DIR=/opt/cloakbrowser CLOAKBROWSER_AUTO_UPDATE=false
-RUN node --input-type=module -e "import { ensureBinary } from 'cloakbrowser'; console.log(await ensureBinary())"
-COPY scripts/devtools ./scripts/devtools
-RUN --network=none node scripts/devtools/prepare.mjs
+# Revalidate npm's dist-tag even on cached builds. Share this one resolution
+# between type checking and production dependencies, keeping other packages locked.
+ADD https://registry.npmjs.org/cloakbrowser/latest /tmp/cloakbrowser.json
+RUN pnpm update --lockfile-only --latest cloakbrowser \
+    && pnpm install --frozen-lockfile \
+    && node -e "const v=require('./node_modules/cloakbrowser/package.json').version; require('node:assert').strictEqual(v,require('/tmp/cloakbrowser.json').version); console.log('CloakBrowser SDK',v)"
 
 FROM deps AS build
 COPY . .
-RUN pnpm build:web && rm -rf .next/cache
+COPY --from=deps /app/pnpm-lock.yaml ./
+RUN pnpm build && rm -rf .next/cache
 
 FROM deps AS prod-deps
 RUN CI=1 pnpm install --prod --offline --frozen-lockfile
@@ -27,16 +27,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN install -d -m 700 -o node -g node /data
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 CHECKIN_DATA_DIR=/data TZ=Asia/Shanghai LOCALE=zh-CN \
-    CLOAKBROWSER_CACHE_DIR=/opt/cloakbrowser CLOAKBROWSER_AUTO_UPDATE=false
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 CHECKIN_DATA_DIR=/data TZ=Asia/Shanghai LOCALE=zh-CN
 USER node
 
 FROM runtime-base AS runtime
-COPY --from=browser /opt/cloakbrowser /opt/cloakbrowser
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/public ./public
-COPY --from=browser /app/public/devtools ./public/devtools
 COPY lib ./lib
 COPY worker ./worker
 COPY scripts/start.mjs scripts/server.ts ./scripts/

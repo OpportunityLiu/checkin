@@ -87,9 +87,12 @@ export async function interactiveLogin(
     const authority = join(dir, 'Xauthority')
     process.env.DISPLAY = ':' + display
     process.env.XAUTHORITY = authority
+    const displayEnv = { ...process.env }
+    delete displayEnv.CLOAKBROWSER_LICENSE_KEY
     await writeFile(authority, '', { mode: 0o600 })
     stage = '虚拟显示授权（xauth）'
     const auth = spawnSync('xauth', ['-q', '-f', authority], {
+      env: displayEnv,
       input: 'add :' + display + ' . ' + randomBytes(16).toString('hex') + '\n',
       timeout: 3000,
     })
@@ -109,7 +112,7 @@ export async function interactiveLogin(
         authority,
         '-noreset',
       ],
-      { stdio: 'ignore' },
+      { stdio: 'ignore', env: displayEnv },
     )
     const displayClosed = once(x, 'exit').then(
       () => 'display-closed' as const,

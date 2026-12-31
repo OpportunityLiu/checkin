@@ -11,6 +11,7 @@ services:
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
       LOCALE: "${LOCALE:-zh-CN}"
+      CLOAKBROWSER_LICENSE_KEY: "${CLOAKBROWSER_LICENSE_KEY:-}"
       CHECKIN_ORIGIN: "${CHECKIN_ORIGIN:-http://127.0.0.1:${CHECKIN_PORT:-8924}}"
     volumes:
       - checkin-data:/data

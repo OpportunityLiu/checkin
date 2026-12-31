@@ -7,7 +7,6 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { binaryInfo } from 'cloakbrowser'
 import puppeteer from 'puppeteer-core'
 import WebSocket from 'ws'
 import { authorization, fixtureUser, startTestProxy } from './proxy.mjs'
@@ -94,7 +93,7 @@ async function start() {
   fixture.listen(0, '127.0.0.1')
   await once(fixture, 'listening')
   child = spawn('./scripts/entrypoint.sh', ['all'], {
-    env: { ...process.env, TZ: timeZone, LOCALE: 'de-DE', CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
+    env: { ...process.env, TZ: timeZone, LOCALE: 'en-GB', CHECKIN_DATA_DIR: dir, CHECKIN_ORIGIN: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   for (const stream of [child.stdout, child.stderr]) {
@@ -183,7 +182,7 @@ async function exerciseRepl(page) {
   await evaluateLine(
     page,
     "await page.evaluate(() => { const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions(); return [navigator.language, locale, timeZone].join('|') })",
-    'de-DE|de-DE|' + timeZone,
+    'en-GB|en-GB|' + timeZone,
   )
   await evaluateLine(
     page,
@@ -345,7 +344,7 @@ async function exerciseDebugging(page, id) {
 
 async function exerciseUI(task) {
   browser = await puppeteer.launch({
-    executablePath: binaryInfo().binaryPath,
+    executablePath: process.env.CHECKIN_BROWSER_PATH,
     pipe: true,
     defaultViewport: { width: 1440, height: 960 },
   })

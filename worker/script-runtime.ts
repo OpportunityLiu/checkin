@@ -16,6 +16,8 @@ export function compileTemplate(code: string) {
 
 export function scriptRedactor(variables: Record<string, string>) {
   const secrets = Object.values(variables).filter(Boolean)
+  const license = process.env.CLOAKBROWSER_LICENSE_KEY?.trim()
+  if (license) secrets.push(license)
   // A header can contain multiple values that might also occur separately in logs.
   for (const [key, value] of Object.entries(variables)) {
     if (key.toLowerCase() !== 'cookie') continue

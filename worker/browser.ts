@@ -110,12 +110,6 @@ async function saveFailure(page: Page, path: string, secrets: string[]) {
   return true
 }
 
-// SDK 0.6.5 ships distinct Linux revisions. Ignore newer versions in a reused cache.
-const linuxBrowserVersions: Partial<Record<NodeJS.Architecture, string>> = {
-  x64: '146.0.7680.177.5',
-  arm64: '146.0.7680.177.3',
-}
-
 export async function launch(profileDir: string, interactive = false) {
   await mkdir(profileDir, { recursive: true, mode: 0o700 })
   const binary = process.env.CHECKIN_BROWSER_PATH || process.env.CLOAKBROWSER_BINARY_PATH
@@ -130,7 +124,6 @@ export async function launch(profileDir: string, interactive = false) {
     userDataDir: profileDir,
     locale: browserLocale,
     timezone: timeZone,
-    browserVersion: process.platform === 'linux' ? linuxBrowserVersions[process.arch] : undefined,
     headless: !interactive,
     args: interactive
       ? ['--window-position=0,0', '--window-size=1280,800', '--kiosk', '--disable-save-password-bubble']
